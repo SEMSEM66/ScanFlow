@@ -14,6 +14,8 @@ export interface ScanTarget {
   documentId?: string;
   /** Retake: the first image replaces this page, further images are inserted right after it. */
   replacePageId?: string;
+  /** Target folder for new documents (defaults to null / root). */
+  folderId?: string | null;
 }
 
 export interface SaveScanOptions extends ScanTarget {
@@ -124,6 +126,7 @@ export async function saveScan(options: SaveScanOptions): Promise<SavedScan> {
       title,
       titleAuto: options.titleAuto ?? true,
       pages,
+      folderId: options.folderId ?? null,
     });
     const data = await documentRepository.getById(doc.id);
     const pageIds = data ? data.pages.map((p) => p.id) : [];

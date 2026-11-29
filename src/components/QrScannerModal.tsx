@@ -16,7 +16,7 @@ import { Icon } from './ui/Icon';
 import { Button } from './ui/Button';
 import { capsule, corner, hairline, radius, useTheme } from '../theme';
 import { useTranslation } from '../i18n';
-import { toScannedCode, urlHasUserInfo, type ScannedCode } from '../tools/barcode';
+import { toScannedCode, type ScannedCode, type UrlSecurityWarning } from '../tools/barcode';
 import { formatEuroCents, formatIban } from '../tools/epc';
 import { qrScannerService, type QrHistoryEntry } from '../services/QrScannerService';
 
@@ -80,14 +80,39 @@ export const QrScannerModal: React.FC<QrScannerModalProps> = ({ visible, onClose
     }, 250);
   };
 
-  const handleOpenUrlSafely = (url: string) => {
+  const getUrlWarningText = (warning: UrlSecurityWarning): string => {
+    switch (warning) {
+      case 'user_info':
+        return t.qr.urlWarningUserInfo;
+      case 'backslash_authority':
+        return t.qr.urlWarningBackslash;
+      case 'insecure_http':
+        return t.qr.urlWarningInsecureHttp;
+      case 'ip_host':
+        return t.qr.urlWarningIpHost;
+      case 'homograph_phishing':
+        return t.qr.urlWarningHomograph;
+      case 'bidi_override':
+        return t.qr.urlWarningBidi;
+      case 'control_characters':
+        return t.qr.urlWarningControlChars;
+    }
+  };
+
+  const handleOpenUrlSafely = (url: string, warnings: UrlSecurityWarning[] = []) => {
+    let message = formatString(t.qr.openUrlConfirmMessage, { url });
+    if (warnings.length > 0) {
+      const details = warnings.map((w) => `• ${getUrlWarningText(w)}`).join('\n');
+      message += `\n\n${t.qr.openUrlSecurityNotice}\n${details}`;
+    }
     Alert.alert(
       t.qr.openUrlConfirmTitle,
-      formatString(t.qr.openUrlConfirmMessage, { url }),
+      message,
       [
         { text: t.common.cancel, style: 'cancel' },
         {
           text: t.qr.openUrlButton,
+          style: warnings.length > 0 ? 'destructive' : 'default',
           onPress: () => {
             void Linking.openURL(url).catch(() => {
               Alert.alert(t.common.error, url);
@@ -296,12 +321,89 @@ export const QrScannerModal: React.FC<QrScannerModalProps> = ({ visible, onClose
                 </View>
               ) : null}
 
-              {/* URL Warning & Safe Open Button */}
-              {scanned.content.kind === 'url' && urlHasUserInfo(scanned.content.url) ? (
+              {/* URL Host Badge & IDN Info */}
+              {scanned.content.kind === 'url' ? (
+                <View
+                  style={[
+                    styles.hostBadgeCard,
+                    {
+                      backgroundColor: colors.surfaceSubdued,
+                      borderColor: scanned.content.warnings.length > 0 ? colors.danger : colors.borderLight,
+                    },
+                  ]}
+                >
+                  <View style={styles.hostHeaderRow}>
+                    <Icon
+                      name={
+                        scanned.content.warnings.length > 0
+                          ? 'exclamationmark.triangle.fill'
+                          : 'globe'
+                      }
+                      size={18}
+                      color={scanned.content.warnings.length > 0 ? colors.danger : colors.primary}
+                    />
+                    <View style={{ flex: 1, marginLeft: 10 }}>
+                      <Text style={[typography.caption2, { color: colors.textSecondary }]}>
+                        {t.qr.targetHost}
+                      </Text>
+                      <Text
+                        selectable
+                        style={[
+                          typography.headline,
+                          {
+                            color:
+                              scanned.content.warnings.includes('homograph_phishing') ||
+                              scanned.content.warnings.includes('backslash_authority')
+                                ? colors.danger
+                                : colors.textPrimary,
+                          },
+                        ]}
+                      >
+                        {scanned.content.displayHost}
+                      </Text>
+                      {scanned.content.displayHost !== scanned.content.host ? (
+                        <Text style={[typography.caption2, { color: colors.textMuted, marginTop: 2 }]}>
+                          ({scanned.content.host})
+                        </Text>
+                      ) : null}
+                    </View>
+                    {scanned.content.isPureLatinIdn ? (
+                      <View style={[styles.idnChip, { backgroundColor: colors.primarySubdued }]}>
+                        <Icon name="checkmark.seal.fill" size={12} color={colors.primary} />
+                        <Text style={[typography.caption2, { color: colors.primary, fontWeight: '600', marginLeft: 4 }]}>
+                          {t.qr.urlInfoPureLatinIdn}
+                        </Text>
+                      </View>
+                    ) : null}
+                  </View>
+                </View>
+              ) : null}
+
+              {/* URL Warnings */}
+              {scanned.content.kind === 'url' && scanned.content.warnings.length > 0 ? (
                 <View style={[styles.warningBox, { backgroundColor: colors.surfaceSubdued, borderColor: colors.danger }]}>
-                  <Text style={[typography.caption1, { color: colors.danger }]}>
-                    {t.qr.urlWarningUserInfo}
-                  </Text>
+                  {scanned.content.warnings.map((w, idx) => (
+                    <View key={w} style={[styles.warningRow, idx > 0 && { marginTop: 6 }]}>
+                      <Icon name="exclamationmark.triangle.fill" size={14} color={colors.danger} />
+                      <Text style={[typography.caption1, { color: colors.danger, marginLeft: 8, flex: 1 }]}>
+                        {getUrlWarningText(w)}
+                      </Text>
+                    </View>
+                  ))}
+                </View>
+              ) : null}
+
+              {/* Payload Level Warnings (BiDi, control characters) */}
+              {scanned.payloadWarnings && scanned.payloadWarnings.length > 0 ? (
+                <View style={[styles.warningBox, { backgroundColor: colors.surfaceSubdued, borderColor: colors.danger }]}>
+                  {scanned.payloadWarnings.map((w, idx) => (
+                    <View key={w} style={[styles.warningRow, idx > 0 && { marginTop: 6 }]}>
+                      <Icon name="exclamationmark.triangle.fill" size={14} color={colors.danger} />
+                      <Text style={[typography.caption1, { color: colors.danger, marginLeft: 8, flex: 1 }]}>
+                        {w === 'bidi_override' ? t.qr.urlWarningBidi : t.qr.urlWarningControlChars}
+                      </Text>
+                    </View>
+                  ))}
                 </View>
               ) : null}
 
@@ -314,7 +416,8 @@ export const QrScannerModal: React.FC<QrScannerModalProps> = ({ visible, onClose
                   icon="safari"
                   title={t.qr.openUrlButton}
                   onPress={() =>
-                    scanned.content.kind === 'url' && handleOpenUrlSafely(scanned.content.url)
+                    scanned.content.kind === 'url' &&
+                    handleOpenUrlSafely(scanned.content.url, scanned.content.warnings)
                   }
                   style={{ marginTop: 14 }}
                 />
@@ -492,11 +595,33 @@ const styles = StyleSheet.create({
     alignItems: 'center',
     marginBottom: 6,
   },
+  hostBadgeCard: {
+    padding: 12,
+    marginVertical: 8,
+    borderWidth: hairline,
+    ...corner(radius.md),
+  },
+  hostHeaderRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+  },
+  idnChip: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    paddingHorizontal: 8,
+    paddingVertical: 4,
+    ...capsule(24),
+    marginLeft: 8,
+  },
   warningBox: {
     padding: 10,
     marginVertical: 8,
     borderWidth: 1,
     ...corner(radius.sm),
+  },
+  warningRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
   },
   fieldRow: {
     flexDirection: 'row',

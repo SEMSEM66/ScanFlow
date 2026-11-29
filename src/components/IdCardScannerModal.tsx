@@ -3,8 +3,10 @@ import {
   ActivityIndicator,
   Alert,
   Image,
+  KeyboardAvoidingView,
   Linking,
   Modal,
+  Platform,
   ScrollView,
   StyleSheet,
   Switch,
@@ -39,19 +41,37 @@ interface IdCardScannerModalProps {
   visible: boolean;
   onClose: () => void;
   onCreated: (documentId: string) => void;
+  onDismiss?: () => void;
 }
+
+const cleanupSideFiles = async (side: CapturedSide | null) => {
+  if (!side) return;
+  try {
+    if (side.originalUri) await storageService.deleteFile(side.originalUri);
+  } catch {
+    // ignore
+  }
+  try {
+    if (side.proxyUri && side.proxyUri !== side.originalUri) {
+      await storageService.deleteFile(side.proxyUri);
+    }
+  } catch {
+    // ignore
+  }
+};
 
 export const IdCardScannerModal: React.FC<IdCardScannerModalProps> = ({
   visible,
   onClose,
   onCreated,
+  onDismiss,
 }) => {
   const { colors, typography, spacing } = useTheme();
   const { t, language, formatString } = useTranslation();
 
   const [front, setFront] = useState<CapturedSide | null>(null);
   const [back, setBack] = useState<CapturedSide | null>(null);
-  const [watermarkEnabled, setWatermarkEnabled] = useState(false);
+  const [watermarkEnabled, setWatermarkEnabled] = useState(true);
   const [purpose, setPurpose] = useState('');
   const [busy, setBusy] = useState(false);
 
@@ -61,6 +81,24 @@ export const IdCardScannerModal: React.FC<IdCardScannerModalProps> = ({
     year: 'numeric',
   });
   const watermarkText = formatIdCardWatermark(purpose, dateStr, language);
+
+  const purposePresets = [
+    { key: 'presetBank', label: t.idCard.presetBank },
+    { key: 'presetLease', label: t.idCard.presetLease },
+    { key: 'presetMobile', label: t.idCard.presetMobile },
+    { key: 'presetEmployer', label: t.idCard.presetEmployer },
+    { key: 'presetAuthority', label: t.idCard.presetAuthority },
+  ];
+
+  const handleClose = async () => {
+    if (busy) return;
+    const f = front;
+    const b = back;
+    setFront(null);
+    setBack(null);
+    await Promise.all([cleanupSideFiles(f), cleanupSideFiles(b)]);
+    onClose();
+  };
 
   const importSideUri = async (uri: string, detect: boolean): Promise<CapturedSide> => {
     const imported = await imagePipeline.importImage(uri, { detect });
@@ -96,6 +134,7 @@ export const IdCardScannerModal: React.FC<IdCardScannerModalProps> = ({
         const firstSide = await importSideUri(scannedPages[0], false);
         await storageService.deleteTempFile(scannedPages[0]);
         if (targetSide === 'front') {
+          if (front) void cleanupSideFiles(front);
           setFront(firstSide);
           if (scannedPages.length >= 2 && !back) {
             const secondSide = await importSideUri(scannedPages[1], false);
@@ -103,6 +142,7 @@ export const IdCardScannerModal: React.FC<IdCardScannerModalProps> = ({
             setBack(secondSide);
           }
         } else {
+          if (back) void cleanupSideFiles(back);
           setBack(firstSide);
         }
         return;
@@ -114,8 +154,13 @@ export const IdCardScannerModal: React.FC<IdCardScannerModalProps> = ({
       });
       if (shot.canceled || !shot.assets?.[0]?.uri) return;
       const side = await importSideUri(shot.assets[0].uri, true);
-      if (targetSide === 'front') setFront(side);
-      else setBack(side);
+      if (targetSide === 'front') {
+        if (front) void cleanupSideFiles(front);
+        setFront(side);
+      } else {
+        if (back) void cleanupSideFiles(back);
+        setBack(side);
+      }
     } catch (err) {
       console.error('[IdCardScannerModal] capture failed:', err);
       Alert.alert(t.common.error, t.scan.captureFailed);
@@ -140,8 +185,13 @@ export const IdCardScannerModal: React.FC<IdCardScannerModalProps> = ({
       });
       if (picked.canceled || !picked.assets?.[0]?.uri) return;
       const side = await importSideUri(picked.assets[0].uri, true);
-      if (targetSide === 'front') setFront(side);
-      else setBack(side);
+      if (targetSide === 'front') {
+        if (front) void cleanupSideFiles(front);
+        setFront(side);
+      } else {
+        if (back) void cleanupSideFiles(back);
+        setBack(side);
+      }
     } catch (err) {
       console.error('[IdCardScannerModal] photo pick failed:', err);
       Alert.alert(t.common.error, t.scan.importFailed);
@@ -157,12 +207,14 @@ export const IdCardScannerModal: React.FC<IdCardScannerModalProps> = ({
     }
     setBusy(true);
     let composedTempUri: string | null = null;
+    const f = front;
+    const b = back;
     try {
       composedTempUri = await imagePipeline.composeIdCardSheet(
-        front.originalUri,
-        front.corners,
-        back.originalUri,
-        back.corners,
+        f.originalUri,
+        f.corners,
+        b.originalUri,
+        b.corners,
         300
       );
 
@@ -199,6 +251,10 @@ export const IdCardScannerModal: React.FC<IdCardScannerModalProps> = ({
       }
 
       ocrService.kick(400);
+
+      // Clean up temporary side images from disk only after successful creation
+      await Promise.all([cleanupSideFiles(f), cleanupSideFiles(b)]);
+
       setFront(null);
       setBack(null);
       setPurpose('');
@@ -256,6 +312,13 @@ export const IdCardScannerModal: React.FC<IdCardScannerModalProps> = ({
       {side ? (
         <View style={[styles.previewWrap, { borderColor: colors.borderLight }]}>
           <Image source={{ uri: side.proxyUri }} style={styles.previewImage} resizeMode="cover" />
+          {watermarkEnabled ? (
+            <View style={styles.watermarkOverlay} pointerEvents="none">
+              <Text numberOfLines={1} style={styles.watermarkOverlayText}>
+                {watermarkText}
+              </Text>
+            </View>
+          ) : null}
         </View>
       ) : null}
 
@@ -294,13 +357,17 @@ export const IdCardScannerModal: React.FC<IdCardScannerModalProps> = ({
       visible={visible}
       animationType="slide"
       presentationStyle="pageSheet"
+      onDismiss={onDismiss}
       onRequestClose={() => {
-        if (!busy) onClose();
+        if (!busy) void handleClose();
       }}
     >
-      <View style={[styles.container, { backgroundColor: colors.background }]}>
+      <KeyboardAvoidingView
+        behavior={Platform.OS === 'ios' ? 'padding' : undefined}
+        style={[styles.container, { backgroundColor: colors.background }]}
+      >
         <View style={[styles.header, { borderBottomColor: colors.borderLight }]}>
-          <TouchableOpacity disabled={busy} onPress={onClose} style={styles.headerBtn}>
+          <TouchableOpacity disabled={busy} onPress={() => void handleClose()} style={styles.headerBtn}>
             <Text style={[typography.body, { color: colors.primary }]}>{t.common.cancel}</Text>
           </TouchableOpacity>
           <Text style={[typography.headline, styles.headerTitle, { color: colors.textPrimary }]}>
@@ -334,6 +401,41 @@ export const IdCardScannerModal: React.FC<IdCardScannerModalProps> = ({
                 <Text style={[typography.caption1, { color: colors.textSecondary, marginBottom: 6 }]}>
                   {t.idCard.watermarkPurposeLabel}
                 </Text>
+
+                {/* Purpose Presets */}
+                <View style={styles.presetWrap}>
+                  {purposePresets.map((p) => {
+                    const isSelected = purpose === p.label;
+                    return (
+                      <TouchableOpacity
+                        key={p.key}
+                        activeOpacity={0.75}
+                        hitSlop={{ top: 8, bottom: 8, left: 4, right: 4 }}
+                        onPress={() => setPurpose(isSelected ? '' : p.label)}
+                        style={[
+                          styles.presetChip,
+                          {
+                            backgroundColor: isSelected ? colors.primarySubdued : colors.surfaceSubdued,
+                            borderColor: isSelected ? colors.primary : colors.borderLight,
+                          },
+                        ]}
+                      >
+                        <Text
+                          style={[
+                            typography.caption1,
+                            {
+                              color: isSelected ? colors.primary : colors.textPrimary,
+                              fontWeight: isSelected ? '700' : '500',
+                            },
+                          ]}
+                        >
+                          {p.label}
+                        </Text>
+                      </TouchableOpacity>
+                    );
+                  })}
+                </View>
+
                 <TextInput
                   value={purpose}
                   onChangeText={setPurpose}
@@ -346,6 +448,7 @@ export const IdCardScannerModal: React.FC<IdCardScannerModalProps> = ({
                       color: colors.textPrimary,
                       backgroundColor: colors.surfaceSubdued,
                       borderColor: colors.borderLight,
+                      marginTop: 8,
                     },
                   ]}
                 />
@@ -367,7 +470,7 @@ export const IdCardScannerModal: React.FC<IdCardScannerModalProps> = ({
             <ActivityIndicator size="small" color={colors.primary} style={{ marginTop: 12 }} />
           ) : null}
         </ScrollView>
-      </View>
+      </KeyboardAvoidingView>
     </Modal>
   );
 };
@@ -425,6 +528,20 @@ const styles = StyleSheet.create({
     width: '100%',
     height: '100%',
   },
+  watermarkOverlay: {
+    ...StyleSheet.absoluteFill,
+    alignItems: 'center',
+    justifyContent: 'center',
+    overflow: 'hidden',
+  },
+  watermarkOverlayText: {
+    transform: [{ rotate: '-25deg' }],
+    color: 'rgba(200, 30, 43, 0.45)',
+    fontWeight: '700',
+    fontSize: 14,
+    textAlign: 'center',
+    letterSpacing: 0.5,
+  },
   sideActions: {
     flexDirection: 'row',
     gap: 10,
@@ -441,6 +558,21 @@ const styles = StyleSheet.create({
   watermarkRow: {
     flexDirection: 'row',
     alignItems: 'center',
+  },
+  presetWrap: {
+    flexDirection: 'row',
+    flexWrap: 'wrap',
+    gap: 8,
+    marginTop: 4,
+    marginBottom: 4,
+  },
+  presetChip: {
+    minHeight: 44,
+    justifyContent: 'center',
+    alignItems: 'center',
+    paddingHorizontal: 12,
+    borderWidth: hairline,
+    ...capsule(44),
   },
   input: {
     paddingHorizontal: 12,

@@ -38,6 +38,8 @@ export interface EpcPayment {
   text: string | null;
   /** Beneficiary-to-originator information. */
   information: string | null;
+  /** Security warnings detected in the GiroCode payload. */
+  warnings?: ('bidi_override' | 'control_characters')[];
 }
 
 export type EpcParseError =
@@ -121,9 +123,24 @@ const opt = (v: string | undefined): string | null => {
   return t.length > 0 ? t : null;
 };
 
+const BIDI_REGEX = /[\u202A-\u202E\u2066-\u2069]/;
+const C0_C1_CONTROL_REGEX = /[\u0000-\u0008\u000B\u000C\u000E-\u001F\u007F-\u009F]/;
+
+function stripBidiAndControls(s: string): string {
+  return s
+    .replace(/[\u202A-\u202E\u2066-\u2069]/g, '')
+    .replace(/[\u0000-\u0008\u000B\u000C\u000E-\u001F\u007F-\u009F]/g, '');
+}
+
 export function parseEpc(raw: string): EpcParseResult {
   if (!looksLikeEpc(raw)) return { ok: false, error: 'not_epc' };
   if (utf8Length(raw.trim()) > EPC_MAX_BYTES) return { ok: false, error: 'too_long' };
+
+  const hasBidi = BIDI_REGEX.test(raw);
+  const hasControls = C0_C1_CONTROL_REGEX.test(raw);
+  const warnings: ('bidi_override' | 'control_characters')[] = [];
+  if (hasBidi) warnings.push('bidi_override');
+  if (hasControls) warnings.push('control_characters');
 
   const lines = raw.replace(/^\s+/, '').split(/\r?\n/);
   const field = (i: number) => lines[i] ?? '';
@@ -141,8 +158,9 @@ export function parseEpc(raw: string): EpcParseResult {
   if (!bicRaw && version === '001') return { ok: false, error: 'missing_bic' };
   if (bicRaw && !isValidBic(bicRaw)) return { ok: false, error: 'invalid_bic' };
 
-  const name = opt(field(5));
-  if (!name || name.length > 70) return { ok: false, error: 'missing_name' };
+  const rawName = opt(field(5));
+  if (!rawName || rawName.length > 70) return { ok: false, error: 'missing_name' };
+  const name = stripBidiAndControls(rawName);
 
   const iban = field(6).replace(/\s+/g, '').toUpperCase();
   if (!isValidIban(iban)) return { ok: false, error: 'invalid_iban' };
@@ -157,9 +175,14 @@ export function parseEpc(raw: string): EpcParseResult {
   const purpose = opt(field(8));
   if (purpose && !/^[A-Z0-9]{1,4}$/i.test(purpose)) return { ok: false, error: 'invalid_purpose' };
 
-  const reference = opt(field(9));
-  const text = opt(field(10));
-  if (reference && text) return { ok: false, error: 'reference_and_text' };
+  const referenceRaw = opt(field(9));
+  const textRaw = opt(field(10));
+  if (referenceRaw && textRaw) return { ok: false, error: 'reference_and_text' };
+
+  const reference = referenceRaw ? stripBidiAndControls(referenceRaw) : null;
+  const text = textRaw ? stripBidiAndControls(textRaw) : null;
+  const infoRaw = opt(field(11));
+  const information = infoRaw ? stripBidiAndControls(infoRaw) : null;
 
   return {
     ok: true,
@@ -173,7 +196,8 @@ export function parseEpc(raw: string): EpcParseResult {
       purpose: purpose ? purpose.toUpperCase() : null,
       reference: reference ? reference.slice(0, 35) : null,
       text: text ? text.slice(0, 140) : null,
-      information: opt(field(11)),
+      information,
+      warnings: warnings.length > 0 ? warnings : undefined,
     },
   };
 }

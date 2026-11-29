@@ -76,11 +76,33 @@ test('creates a new document from scanner pages without detection', async () => 
   const res = await saveScan({ uris, detect: false, title: 'Scan 05.11.2026 10:00' });
 
   expect(mockImportPages).toHaveBeenCalledWith(uris, undefined, { detect: false });
-  expect(mockRepo.create).toHaveBeenCalledWith({ title: 'Scan 05.11.2026 10:00', pages: imported(2), titleAuto: true });
+  expect(mockRepo.create).toHaveBeenCalledWith({ title: 'Scan 05.11.2026 10:00', pages: imported(2), titleAuto: true, folderId: null });
   expect(res).toEqual({ documentId: 'doc_new', created: true, pageIds: ['p1', 'p2'], undetectedPageIds: [] });
   expect(mockDeleteTempFile.mock.calls.map((c) => c[0])).toEqual(uris);
   expect(scanNotices.take('doc_new')).toEqual({ pageIds: ['p1', 'p2'], undetectedPageIds: [] });
   expect(scanNotices.take('doc_new')).toBeNull();
+});
+
+test('forwards folderId when creating a new document in an active folder', async () => {
+  mockImportPages.mockResolvedValue(imported(1));
+  mockRepo.create.mockResolvedValue({ id: 'doc_in_folder' });
+  mockRepo.getById.mockResolvedValue({ document: { id: 'doc_in_folder' }, pages: [page('p1', 'doc_in_folder')] });
+
+  const uris = ['file:///cache/test.jpg'];
+  const res = await saveScan({
+    uris,
+    detect: false,
+    title: 'Scan in Folder',
+    folderId: 'folder_taxes',
+  });
+
+  expect(mockRepo.create).toHaveBeenCalledWith({
+    title: 'Scan in Folder',
+    pages: imported(1),
+    titleAuto: true,
+    folderId: 'folder_taxes',
+  });
+  expect(res.documentId).toBe('doc_in_folder');
 });
 
 test('reports pages without a detected edge when detection ran', async () => {
