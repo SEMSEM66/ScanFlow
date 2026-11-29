@@ -195,7 +195,7 @@ Photo import (Documents tab: header button / empty state; add page → "Aus Foto
 
 ---
 
-## 5. Data model (SQLite schema v3)
+## 5. Data model (SQLite schema v5)
 
 `pages` gains the following columns (migration `src/db/migrations.ts`):
 
@@ -223,6 +223,16 @@ pages are created lazily on first open.
 recognized text (see §9). `page_id` is the primary key and a foreign key to
 `pages(id)` with `ON DELETE CASCADE` (`PRAGMA foreign_keys = ON` is set in
 `database.ts`), so the text disappears with its page or document.
+
+**v3 → v4** (v1.10.0, additive): column `pages.annotations` (JSON, non-destructive
+annotation layer) and table `signatures` (saved visual signatures).
+
+**v4 → v5** (v1.11.0, additive): columns on `documents`: `deleted_at` (30-day
+Trash), `is_favorite`, `tags`, `title_auto` (smart naming), plus indexes
+`idx_documents_deleted_at` and `idx_documents_is_favorite`.
+
+`SCHEMA_VERSION = 5` in `src/db/migrations.ts`; each step is verified by tests
+in `__tests__/migrations.test.ts`.
 
 ---
 
@@ -554,7 +564,7 @@ compiled in CI (macOS) and tested on the iPhone (ROADMAP STOP C).
 
 ### Entitlements (`src/entitlements/index.ts`)
 - Centralizes Free vs. Pro feature keys (`FreeFeatureKey`, `ProFeatureKey`, `FeatureKey`) and exposes `isUnlocked(feature: FeatureKey): boolean`.
-- Default mode is `'all_unlocked'` until M5 (`v1.13.0`), so every user has full access while new features already call `isUnlocked(...)` at their entry points (`verified by tests` in `__tests__/entitlements.test.ts`).
+- The module default is `'all_unlocked'`; since M5 (`v1.13.0`) the app switches it at runtime to `'pro'` or `'free'` via `setEntitlementMode(...)` from the StoreKit 2 state (see §15). Before that switch, every user had full access while new features already call `isUnlocked(...)` at their entry points (`verified by tests` in `__tests__/entitlements.test.ts`).
 
 ### Native Additions in `modules/scanflow-ocr` (`ScanFlowOcrModule.swift`)
 All native functions live in the single local Expo module `modules/scanflow-ocr` and run on `workerQueue` (`com.scanflow.ocr`, QoS `.utility`). In Expo Go, `getNativeModule()` returns `null` and callers degrade gracefully without crashing:

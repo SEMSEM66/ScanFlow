@@ -569,17 +569,8 @@ Requested by the user after STOP C: the dark background of *Anpassen* slid up to
 ---
 
 ### 📌 Next Steps (Session Handoff for Fresh Agents)
-- **Current Branch:** `feat/m6-compliance-store` (containing all milestones M0 through M7 stacked).
-- **Status:** All Milestones M0, M1, M2, M3, M4, M5, M6, and M7 are **100% IMPLEMENTED, TESTED, AND VERIFIED**.
-  - TypeScript: 0 errors (`npx tsc --noEmit`).
-  - ESLint: 0 errors, 0 warnings (`npm run lint`).
-  - Corner tokens: OK (`npm run check:corners`).
-  - Zero-network audit: OK (0 network calls, 0 trackers across 122 files via `npm run check:network`).
-  - Test suite: 248 passed, 0 failed across 28 test suites (`npm test`).
-  - Version: `2.0.0` in `package.json`, `app.json`, and `package-lock.json`.
-- **What to Do Next:**
-  - Await user review and confirmation of the **🛑 STOP v2.0.0-rc** checklist.
-  - Upon user confirmation, merge `feat/m6-compliance-store` into `main` and push to trigger the single GitHub Actions macOS CI build for `v2.0.0-rc`.
-
-
-
+- **Released:** `v2.0.0` (commit `882383e`) was merged into `main` and released on 2026-11-06. The earlier `feat/m6-compliance-store` merge is **done**; nothing is pending there.
+- **Active work:** autonomous continuous improvement (Swarm program, see `docs/SWARM_CHARTER.md`) on branch `swarm/integration` at version `2.1.0`. Status and resume instructions: `docs/SWARM_STATE.md`; backlog: `docs/SWARM_BACKLOG.md`.
+- **Baseline of `main` (v2.0.0, measured by the user on a clean clone):** `tsc`, `lint`, `check:corners`, `check:network` and `npm test` all pass (28 suites + 1 skipped, 248 tests + 1 skipped).
+- **Device checks:** all STOP gates above remain **unconfirmed** (never tested on a physical iPhone). Swarm-era device checks are collected in `docs/DEVICE_TEST_QUEUE.md`; things only the user can do are in `docs/NEEDS_USER.md`.
+- **Never merged by agents:** `main` is only updated by the user. Agents never run `git push` (`AGENTS.md` §12).
