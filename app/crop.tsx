@@ -10,12 +10,12 @@ import {
   ActivityIndicator,
   Alert,
   LayoutChangeEvent,
+  ScrollView,
 } from 'react-native';
 import { Stack, useRouter, useLocalSearchParams } from 'expo-router';
 import { StatusBar } from 'expo-status-bar';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { Icon } from '../src/components/ui/Icon';
-import { SegmentedControl } from '../src/components/ui/NativeSegmentedControl';
 import { Canvas, Path, Skia, FillType } from '@shopify/react-native-skia';
 import { useTheme, corner, capsule, radius } from '../src/theme';
 import { useTranslation } from '../src/i18n';
@@ -90,8 +90,9 @@ export default function CropScreen() {
       } catch (err) {
         console.error('[CropScreen] load error', err);
         if (!cancelled) {
-          Alert.alert(t.common.error, t.filters.renderFailed);
-          router.back();
+          Alert.alert(t.common.error, t.filters.renderFailed, [
+            { text: t.common.ok ?? 'OK', onPress: () => router.back() },
+          ]);
         }
       }
     })();
@@ -291,19 +292,38 @@ export default function CropScreen() {
       {/* Page format */}
       <View style={styles.formatRow}>
         <Text style={styles.formatLabel}>{t.crop.pageFormat}</Text>
-        <SegmentedControl
-          values={[t.crop.formatAuto, t.crop.formatA4, t.crop.formatLetter]}
-          selectedIndex={(['auto', 'a4', 'letter'] as PageFormat[]).indexOf(pageFormat)}
-          appearance="dark"
-          style={styles.nativeSegment}
-          onChange={(event) => {
-            const value = (['auto', 'a4', 'letter'] as PageFormat[])[event.nativeEvent.selectedSegmentIndex];
-            if (value) {
-              void haptics.selection();
-              setPageFormat(value);
-            }
-          }}
-        />
+        <ScrollView
+          horizontal
+          showsHorizontalScrollIndicator={false}
+          contentContainerStyle={styles.formatScrollContent}
+        >
+          {([
+            { id: 'auto', label: t.crop.formatAuto },
+            { id: 'a4', label: t.crop.formatA4 },
+            { id: 'a5', label: t.crop.formatA5 },
+            { id: 'a3', label: t.crop.formatA3 },
+            { id: 'letter', label: t.crop.formatLetter },
+            { id: 'legal', label: t.crop.formatLegal },
+          ] as const).map((opt) => {
+            const isSelected = pageFormat === opt.id;
+            return (
+              <TouchableOpacity
+                key={opt.id}
+                onPress={() => {
+                  void haptics.selection();
+                  setPageFormat(opt.id);
+                }}
+                style={[styles.formatPill, isSelected && styles.formatPillSelected]}
+                accessibilityRole="button"
+                accessibilityState={{ selected: isSelected }}
+              >
+                <Text style={[styles.formatPillText, isSelected && styles.formatPillTextSelected]}>
+                  {opt.label}
+                </Text>
+              </TouchableOpacity>
+            );
+          })}
+        </ScrollView>
       </View>
 
       <View style={styles.bottomBar}>
@@ -382,14 +402,37 @@ const styles = StyleSheet.create({
   crossH: { position: 'absolute', top: LOUPE_SIZE / 2 - 1, left: LOUPE_SIZE / 2 - 14, width: 28, height: 2 },
   crossV: { position: 'absolute', left: LOUPE_SIZE / 2 - 1, top: LOUPE_SIZE / 2 - 14, width: 2, height: 28 },
   formatRow: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    justifyContent: 'space-between',
     paddingHorizontal: 20,
     paddingTop: 10,
+    gap: 6,
   },
-  formatLabel: { color: 'rgba(255,255,255,0.85)', fontSize: 14, fontWeight: '500' },
-  nativeSegment: { flex: 1, maxWidth: 210, marginLeft: 8, minHeight: 44 },
+  formatLabel: { color: 'rgba(255,255,255,0.85)', fontSize: 13, fontWeight: '500' },
+  formatScrollContent: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 8,
+    paddingVertical: 2,
+  },
+  formatPill: {
+    height: 44,
+    paddingHorizontal: 16,
+    alignItems: 'center',
+    justifyContent: 'center',
+    backgroundColor: 'rgba(255, 255, 255, 0.12)',
+    ...capsule(44),
+  },
+  formatPillSelected: {
+    backgroundColor: ACCENT,
+  },
+  formatPillText: {
+    color: 'rgba(255, 255, 255, 0.85)',
+    fontSize: 14,
+    fontWeight: '600',
+  },
+  formatPillTextSelected: {
+    color: '#000000',
+    fontWeight: '700',
+  },
   bottomBar: { flexDirection: 'row', justifyContent: 'center', alignItems: 'center', gap: 10, paddingVertical: 14 },
   pillButton: {
     flexDirection: 'row',
