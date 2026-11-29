@@ -7,8 +7,8 @@ Measured by `@perf` on `swarm/r0-perf` using the offline benchmark runner `tools
 ## 1. Headless Skia Page Render Latency (CanvasKit WASM CPU)
 
 > [!NOTE]
-> In production on a physical iPhone via React Native Skia, rendering executes via Apple Metal shaders on the GPU in **< 15 ms per page**.
-> The baseline below measures software CanvasKit WebAssembly execution on a single CPU core without GPU acceleration (used for Node test suites and CI pipelines).
+> In production on a physical iPhone via React Native Skia, rendering executes on device via Apple Metal shaders on the GPU (`UNVERIFIED (needs iPhone)`).
+> The baseline below is `verified by tests` (`tools/bench/run-benchmarks.mjs`), measuring software CanvasKit WebAssembly execution on a single CPU core without GPU acceleration (used for Node test suites and CI pipelines).
 
 | Filter | Target DPI | Pixel Dimensions | Megapixels | Median Latency | Seconds | Notes |
 | :--- | :--- | :--- | :--- | :--- | :--- | :--- |
@@ -59,7 +59,7 @@ Measured on Node v24 `DatabaseSync` with real schema, indexes, realistic German 
 | **Tag / Topic** | `"Einkommensteuer"` | 10.49 ms | **0.13 ms** | **82.0x faster** | 50 hits |
 | **Non-matching worst-case** | `"nichtvorhandenxyz"` | 53.98 ms | **0.03 ms** | **1,573.6x faster** | 0 hits |
 
-*FTS5 Availability Note:* Verified supported in Node v24 `DatabaseSync` and explicitly compiled into iOS `expo-sqlite` via `node_modules/expo-sqlite/ios/ExpoSQLite.podspec:43` (`-DSQLITE_ENABLE_FTS5=1`).
+*FTS5 Availability Note:* Verified supported in Node v24 `DatabaseSync` (`verified by tests` in `tools/bench/run-benchmarks.mjs`) and explicitly compiled into iOS `expo-sqlite` via `node_modules/expo-sqlite/ios/ExpoSQLite.podspec:43` (`-DSQLITE_ENABLE_FTS5=1`, offline inspected). Real-device iOS runtime FTS5 query execution is `UNVERIFIED (needs iPhone)`.
 
 ---
 
