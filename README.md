@@ -85,7 +85,7 @@ Designed as a clean, ad-free alternative to apps like CamScanner, ScanFlow proce
 - **✈️ Offline Keychain Entitlements:** purchased Pro entitlements are securely cached in Keychain (`scanflow_pro_entitlement`), guaranteeing full Pro access on flights or offline without network checks (`verified by tests` in `__tests__/monetization.test.ts`).
 - **⭐ Fair App Store Review Trigger:** automatically asks for an App Store rating after your 3rd successful document export (`expo-store-review`), rate-limited to once per version.
 
-### Phase V2 – Compliance, Legal & Store Package (v2.0.0-rc, M6 & M7)
+### Phase V2 – Compliance, Legal & Store Package (v2.0.0, M6 & M7)
 - **📋 Apple Privacy Manifest (`PrivacyInfo.xcprivacy`):** full compliance with Apple's spring 2024 privacy mandate (`NSPrivacyTracking: false`, zero tracking domains, zero collected data types, and documented required reason API codes).
 - **🔒 Zero-Network Quality Gate:** automated CI quality gate (`npm run check:network`) verifying 0 network calls and 0 telemetry SDKs across all 122 application source files.
 - **⚖️ In-App Legal Readers:** native offline viewers for Privacy Policy, Terms of Service (EULA), and Open Source Licenses under *Einstellungen → Über*.
@@ -127,7 +127,7 @@ See [`docs/ARCHITECTURE.md`](docs/ARCHITECTURE.md) for the scan flow, the pipeli
 ## 🚀 Getting Started
 
 ### Prerequisites
-- Node.js 22 LTS (Jest migration tests use the built-in `node:sqlite`, Node ≥ 22.5)
+- Node.js >= 22.13 (Expo SDK 58 requirement, G9; built-in `node:sqlite` used for migrations)
 - npm
 - iPhone with the **Expo Go** app installed from the App Store
 
@@ -155,10 +155,14 @@ Scan the printed QR code with your iPhone's **Camera** app to open ScanFlow in *
 ```powershell
 npx tsc --noEmit
 npm run lint
-npm test                 # all tests, incl. GPU renderer tests (~5–7 min)
-npm run test:imaging     # fast subset: geometry, detection, page state, PDF, migrations
+npm run check:corners    # verifies theme corner tokens and absence of direct borderRadius
+npm run check:network    # verifies 0 network APIs and 0 trackers across src, app, modules
+npm test                 # all tests, incl. GPU renderer tests (~3–4 min)
+npm run test:imaging     # fast subset: geometry, detection, page state, PDF, migrations, annotations
 npm run test:security    # fast subset: hashes, PIN, attempt limit, lock policy, AuthService, export cleanup
-npm run test:ocr         # fast subset: OCR text helpers, queue, PDF text layer, search SQL, migrations
+npm run test:ocr         # fast subset: OCR text helpers, queue, PDF text layer, search SQL, docx, migrations
+npm run test:toolkit     # fast subset: entitlements, i18n parity, document operations, PDF toolkit, barcode
+npm run test:org         # fast subset: organization (trash/favorites/tags/naming), backup manifest, migrations
 ```
 
 Optional: write before/after sample images (synthetic photo → all filters) and a sample PDF for visual review:
@@ -180,27 +184,34 @@ python tools/prototype/enhance_prototype.py --out .tmp/prototype
 ```text
 ScanFlow/
 ├── app/                      # expo-router file-based routing
-│   ├── (tabs)/               # Tabs: Dokumente (index), Suchen (search), camera button, Werkzeuge (tools), Einstellungen (settings)
+│   ├── (tabs)/               # Tabs: (library) Dokumente, (tools) Werkzeuge, (settings) Einstellungen + central scan action
 │   ├── document/[id].tsx     # Document editor: filters, adjustments, pages, export
 │   ├── scan.tsx              # ScanFlow camera (setting / fallback): new doc, add page, retake
 │   ├── crop.tsx              # 4-corner crop with Skia overlay, loupe, page format
+│   ├── search.tsx            # Global library & OCR text search
+│   ├── sheets/               # Native-first modals (export, page editor, actions, trash, tags, id card, QR, paywall, legal)
 │   └── _layout.tsx           # Root layout, theme, i18n & app lock
 ├── src/
 │   ├── components/           # Reusable UI components matching /design (+ ScannerProvider: scan entry)
-│   ├── db/                   # SQLite schema, migrations (user_version), client
-│   ├── imaging/              # Pure TS imaging: geometry, detection, filters, SkSL shaders, renderer, PDF
+│   ├── db/                   # SQLite schema, migrations (user_version v1–v5), client
+│   ├── docx/                 # Pure TS: Word document generation (.docx) from OCR text
+│   ├── entitlements/         # Pure TS: feature gating & StoreKit 2 entitlement model
+│   ├── imaging/              # Pure TS imaging: geometry, detection, filters, SkSL shaders, renderer, PDF, annotations
 │   ├── ocr/                  # Pure TS OCR: text/search helpers, Vision conversion, PDF text layer, queue
 │   ├── security/             # Pure TS: SHA-256/PBKDF2, PIN records, attempt limit, lock policy
-│   ├── services/             # Repositories, storage, image pipeline, render, export, auth, privacy
-│   ├── i18n/                 # Translations (German & English)
-│   ├── theme/                # Design tokens & theme context
-│   └── types/                # TypeScript domain types
-├── modules/scanflow-ocr/     # Local Expo module (Swift): Apple Vision text recognition (IPA build only)
+│   ├── services/             # Repositories, storage, image pipeline, render, export, auth, privacy, backup, monetization
+│   ├── theme/                # Design tokens, corner tokens, WCAG AA colors & theme context
+│   ├── tools/                # Pure TS: barcode / EPC QR parser, smart naming templates
+│   ├── types/                # TypeScript domain types
+│   ├── utils/                # General helpers (haptics, platform detection)
+│   └── i18n/                 # Translations (German & English)
+├── modules/scanflow-ocr/     # Local Expo module (Swift): Apple Vision + PDFKit + StoreKit 2 (IPA build only)
 ├── __tests__/                # Jest tests (+ helpers for headless Skia & synthetic photos)
 ├── tools/prototype/          # Python/OpenCV prototype of the enhancement algorithm (not bundled)
+├── tools/store-screenshots/  # App Store screenshot generation tooling
 ├── design/                   # UI design screenshots
-├── docs/                     # ROADMAP.md, ARCHITECTURE.md, COMMITS.md
-├── scripts/                  # postinstall patch
+├── docs/                     # Documentation, specs, Swarm Charter, release notes
+├── scripts/                  # postinstall patch, check-corners, check-network
 ├── AGENTS.md                 # Persistent agent development rules
 └── CHANGELOG.md              # Release history
 ```

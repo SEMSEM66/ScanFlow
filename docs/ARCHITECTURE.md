@@ -18,8 +18,10 @@ native sheets, navigation and UI conventions (v1.7.0).
 - **Expo Go only:** everything runs inside the standard Expo Go app.
   GPU work uses `@shopify/react-native-skia` (bundled in Expo Go);
   everything else is pure TypeScript. No custom native code – with one
-  exception since v1.5.0: text recognition (`modules/scanflow-ocr`, Apple
-  Vision) exists only in the IPA build; without it the app behaves as before.
+  exception since v1.5.0: native modules (`modules/scanflow-ocr`, providing
+  Apple Vision text recognition, PDFKit rendering/encryption, and StoreKit 2
+  monetization; see §9, §11, §15) exist only in the IPA build; without them the
+  app degrades safely or explains unavailable features.
 - **Non-destructive:** the original photo is never overwritten. Every edit
   (corners, rotation, filter, adjustments, page format) is stored as state in
   SQLite; images are *rendered* from the original on demand.
@@ -74,13 +76,13 @@ src/ocr/                Pure TypeScript OCR core (see §9)
   pdfTextLayer.ts       Invisible text (render mode 3) per word for buildPdf()
   scheduler.ts          Background queue (order, retries, pause/hold), dependencies injected
 
-modules/scanflow-ocr/   Local Expo module (Swift, Apple Vision) – IPA build only (see §9)
+modules/scanflow-ocr/   Local Expo module (Swift, Apple Vision + PDFKit + StoreKit 2) – IPA build only (see §9, §11, §15)
 
 src/services/
   OcrService.ts            Background recognition, on/off setting, text for export / copy (see §9)
   PageTextRepository.ts    page_text table: save, copy, pending pages, stats, snippets
 
-src/db/migrations.ts    PRAGMA user_version based migrations (v1 → v2 → v3)
+src/db/migrations.ts    PRAGMA user_version based migrations (v1 → ... → v5)
 src/db/textSearch.ts    Search / page_text SQL (pure, tested against real SQLite)
 tools/prototype/        Python/OpenCV prototype of the enhancement algorithm (not bundled)
 __tests__/              Jest tests (Node + headless Skia/CanvasKit + node:sqlite)
@@ -115,9 +117,9 @@ export (from ORIGINAL at chosen DPI: 150 / 200 / 300) → JPEG → pdf-lib page
 ```
 
 - **Render key:** `renderKey(page)` = FNV-1a hash of RENDER_VERSION + source
-  URI + corners + rotation + filter + adjustments + page format. A preview is
-  only re-rendered if the key changed; a finished render is only stored if the
-  page still has the same key (no races with fast edits).
+  URI + corners + rotation + filter + adjustments + page format + annotations (v1.10.0,
+  `RENDER_VERSION = 2`). A preview is only re-rendered if the key changed; a finished
+  render is only stored if the page still has the same key (no races with fast edits).
 - **Memory:** one serial queue in `ImagePipelineService`, at most 2 decoded
   images cached (LRU). The renderer keeps only source, one intermediate and
   the output surface alive. Export renders page by page and releases each
@@ -512,10 +514,11 @@ Duplicating a document copies the rows of pages whose text is still current
 
 ### Search (`src/db/textSearch.ts`)
 
-- Every query word (max. 6) must match: `title LIKE %word%` (SQLite LIKE:
-  case-insensitive for ASCII only) **or** a page of the document whose
+- Every query word (max. 6) must match: document `title` (umlauts, ß and
+  common accents folded via `FOLDED_TITLE_SQL`), document `tags` (`FOLDED_TAGS_SQL`,
+  since v1.11.0), **or** a page of the document whose
   `search_text LIKE %normalizeForSearch(word)%`. Wildcards are escaped
-  (`ESCAPE '\'`).
+  (`ESCAPE '\'`). Matches across words are AND-ed.
 - Excerpt: `SNIPPET_SQL` returns the text of the first matching page (lowest
   page number) per document; `findSnippet()` cuts ~36 characters around the
   first hit and returns the hit in its original spelling for bold display.
@@ -699,7 +702,7 @@ All native functions live in the single local Expo module `modules/scanflow-ocr`
 
 ---
 
-## 16. Compliance, Legal & Release Architecture (v2.0.0-rc, M6 & M7)
+## 16. Compliance, Legal & Release Architecture (v2.0.0, M6 & M7)
 
 ### Apple Privacy Manifest (`PrivacyInfo.xcprivacy`, `app.json`)
 - Declared in `app.json` under `ios.privacyManifests` according to Apple's Spring 2024 compliance policy.

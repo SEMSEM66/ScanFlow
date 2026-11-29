@@ -14,9 +14,9 @@ Pushing a non-main branch triggers **no** automatic build. A manual run on `swar
 4. Then follow `docs/DEVICE_TEST_QUEUE.md`.
 
 ## #2 - Switch CI from `npm install` to `npm ci`
-Agents may not edit `.github/workflows/*` (G8). Now that `package-lock.json` is regenerated in Round 0 (D1), step 5 of `.github/workflows/build-ipa.yml` should be reproducible. One-line change:
+Agents may not edit `.github/workflows/*` (G8). Now that `package-lock.json` is regenerated in Round 0 (D1), step 5 of `.github/workflows/build-ipa.yml` (lines 80-83) should be reproducible. Change line 82 inside the `run: |` block:
 ```diff
--        run: npm install
-+        run: npm ci
+-          npm install
++          npm ci
 ```
-(Match the existing indentation of that step; only the command changes.) Commit and push it yourself.
+(Keep `node scripts/patch-expo-modules-jsi.js` on line 83 untouched.) Commit and push it yourself.
