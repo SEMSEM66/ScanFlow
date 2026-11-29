@@ -71,6 +71,9 @@ export function snippetTerm(query: string | null | undefined): string {
   return '';
 }
 
+/** Param: page_id. Purges stale text (retake / crop / rotation) so it can never be searched or shown. */
+export const DELETE_PAGE_TEXT_SQL = 'DELETE FROM page_text WHERE page_id = ?';
+
 export const PAGE_TEXT_COLUMNS = 'page_id, ocr_key, engine, languages, text, lines, created_at';
 
 /** Params: page_id, ocr_key, engine, languages, text, search_text, lines, created_at */
@@ -95,6 +98,9 @@ export const PAGE_STATES_SQL = `SELECT p.id, p.document_id, p.page_number, p.ori
  * from the row with the minimum.
  */
 export const SNIPPET_SQL = `SELECT p.document_id, MIN(p.page_number) AS n, t.text
-  FROM page_text t JOIN pages p ON p.id = t.page_id
+  FROM page_text t
+  JOIN pages p ON p.id = t.page_id
+  JOIN documents d ON d.id = p.document_id
  WHERE t.search_text LIKE ? ESCAPE '\\'
+   AND d.deleted_at IS NULL
  GROUP BY p.document_id`;

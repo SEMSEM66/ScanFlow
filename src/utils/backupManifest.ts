@@ -5,10 +5,19 @@
 import type { Adjustments, FilterType, PageFormat, Quad, Rotation } from '../imaging/types';
 import { DEFAULT_ADJUSTMENTS } from '../imaging/types';
 import { normalizeAdjustments, normalizeFilter, normalizePageFormat, normalizeRotation, parseCorners } from '../imaging/pageState';
-import { normalizeAnnotation, type PageAnnotation, type SavedSignature } from '../imaging/annotations';
+import {
+  normalizeAnnotation,
+  normalizeHexColor,
+  normalizeStrokeList,
+  type PageAnnotation,
+  type SavedSignature,
+} from '../imaging/annotations';
 import { normalizeTagList } from './organization';
 
-export const BACKUP_MANIFEST_VERSION = 1;
+/** v2 (additive): BackupDocumentEntry.deletedAt keeps Trash items. v1 manifests stay readable. */
+export const BACKUP_MANIFEST_VERSION = 2;
+/** Upper bound of an embedded signature PNG (base64 characters). */
+export const MAX_SIGNATURE_PNG_BASE64_CHARS = 2 * 1024 * 1024;
 export const BACKUP_WARNING_BYTES = 150 * 1024 * 1024; // 150 MB warning threshold
 
 export interface BackupFolderEntry {
@@ -50,6 +59,8 @@ export interface BackupDocumentEntry {
   isFavorite: boolean;
   tags: string[];
   titleAuto: boolean;
+  /** Trash timestamp (ms) when the document was in Zuletzt gelöscht at backup time (v2+). */
+  deletedAt?: number | null;
   /** Optional relative path to rendered PDF inside the ZIP (e.g. "pdfs/Invoice.pdf"). */
   pdfPath?: string;
   createdAt: number;
@@ -65,6 +76,56 @@ export interface BackupManifest {
   folders: BackupFolderEntry[];
   documents: BackupDocumentEntry[];
   signatures: SavedSignature[];
+}
+
+/** True for a safe, relative, forward-slash ZIP entry path. */
+export function isSafeRelativePath(path: string): boolean {
+  if (!path || path.startsWith('/') || path.includes('..')) return false;
+  for (let i = 0; i < path.length; i++) {
+    const code = path.charCodeAt(i);
+    if (code < 0x20 || (code >= 0x7f && code <= 0x9f) || path[i] === '\\' || path[i] === ':') return false;
+  }
+  return !path.split('/').some((seg) => seg === '' || seg === '.' || seg === '..');
+}
+
+function isFiniteNumber(v: unknown): v is number {
+  return typeof v === 'number' && Number.isFinite(v);
+}
+
+function isOcrBox(v: unknown): boolean {
+  if (!v || typeof v !== 'object') return false;
+  const b = v as Record<string, unknown>;
+  return isFiniteNumber(b.x) && isFiniteNumber(b.y) && isFiniteNumber(b.w) && isFiniteNumber(b.h);
+}
+
+/**
+ * True when `linesJson` is a JSON array of object-shape `OcrLine`s
+ * (`{ text, confidence, box, words: [{ text, box }] }`), the format written by
+ * `JSON.stringify(PageTextRecord.lines)` in backups.
+ */
+export function isValidOcrLinesJson(linesJson: string): boolean {
+  let parsed: unknown;
+  try {
+    parsed = JSON.parse(linesJson);
+  } catch {
+    return false;
+  }
+  if (!Array.isArray(parsed)) return false;
+  return parsed.every((line) => {
+    if (!line || typeof line !== 'object') return false;
+    const l = line as Record<string, unknown>;
+    return (
+      typeof l.text === 'string' &&
+      isFiniteNumber(l.confidence) &&
+      isOcrBox(l.box) &&
+      Array.isArray(l.words) &&
+      l.words.every((w) => {
+        if (!w || typeof w !== 'object') return false;
+        const wr = w as Record<string, unknown>;
+        return typeof wr.text === 'string' && isOcrBox(wr.box);
+      })
+    );
+  });
 }
 
 export function serializeBackupManifest(manifest: BackupManifest): string {
@@ -128,7 +189,7 @@ export function parseBackupManifest(jsonText: string): BackupManifest {
         const pr = p as Record<string, unknown>;
         const pageId = typeof pr.id === 'string' ? pr.id.trim() : '';
         const originalPath = typeof pr.originalPath === 'string' ? pr.originalPath.trim() : '';
-        if (!pageId || !originalPath || originalPath.includes('..') || originalPath.startsWith('/')) {
+        if (!pageId || !isSafeRelativePath(originalPath)) {
           continue;
         }
         const corners = pr.corners ? parseCorners(JSON.stringify(pr.corners)) : null;
@@ -144,14 +205,15 @@ export function parseBackupManifest(jsonText: string): BackupManifest {
         let ocrText: BackupPageTextEntry | null = null;
         if (pr.ocrText && typeof pr.ocrText === 'object') {
           const ot = pr.ocrText as Record<string, unknown>;
-          if (typeof ot.ocrKey === 'string' && typeof ot.text === 'string') {
+          const linesJson = typeof ot.linesJson === 'string' ? ot.linesJson : '[]';
+          if (typeof ot.ocrKey === 'string' && typeof ot.text === 'string' && isValidOcrLinesJson(linesJson)) {
             ocrText = {
               ocrKey: ot.ocrKey,
               engine: typeof ot.engine === 'string' ? ot.engine : 'apple-vision',
               languages: typeof ot.languages === 'string' ? ot.languages : 'de-DE,en-US',
               text: ot.text,
-              linesJson: typeof ot.linesJson === 'string' ? ot.linesJson : '[]',
-              createdAt: typeof ot.createdAt === 'number' ? ot.createdAt : exportedAt,
+              linesJson,
+              createdAt: isFiniteNumber(ot.createdAt) ? ot.createdAt : exportedAt,
             };
           }
         }
@@ -181,9 +243,10 @@ export function parseBackupManifest(jsonText: string): BackupManifest {
         isFavorite: Boolean(rec.isFavorite),
         tags: normalizeTagList(Array.isArray(rec.tags) ? rec.tags : []),
         titleAuto: Boolean(rec.titleAuto),
-        pdfPath: typeof rec.pdfPath === 'string' ? rec.pdfPath : undefined,
-        createdAt: typeof rec.createdAt === 'number' ? rec.createdAt : exportedAt,
-        updatedAt: typeof rec.updatedAt === 'number' ? rec.updatedAt : exportedAt,
+        deletedAt: isFiniteNumber(rec.deletedAt) ? rec.deletedAt : null,
+        pdfPath: typeof rec.pdfPath === 'string' && isSafeRelativePath(rec.pdfPath) ? rec.pdfPath : undefined,
+        createdAt: isFiniteNumber(rec.createdAt) ? rec.createdAt : exportedAt,
+        updatedAt: isFiniteNumber(rec.updatedAt) ? rec.updatedAt : exportedAt,
         pages,
       });
     }
@@ -195,14 +258,20 @@ export function parseBackupManifest(jsonText: string): BackupManifest {
       if (!s || typeof s !== 'object') continue;
       const sr = s as Record<string, unknown>;
       if (typeof sr.id !== 'string' || typeof sr.name !== 'string') continue;
+      const png =
+        typeof sr.imagePngBase64 === 'string' &&
+        sr.imagePngBase64.length <= MAX_SIGNATURE_PNG_BASE64_CHARS &&
+        /^[A-Za-z0-9+/]+={0,2}$/.test(sr.imagePngBase64)
+          ? sr.imagePngBase64
+          : null;
       signatures.push({
         id: sr.id,
         name: sr.name,
-        strokes: Array.isArray(sr.strokes) ? (sr.strokes as SavedSignature['strokes']) : [],
-        color: typeof sr.color === 'string' ? sr.color : '#0B2E6B',
-        aspectRatio: typeof sr.aspectRatio === 'number' ? sr.aspectRatio : 2.4,
-        imagePngBase64: typeof sr.imagePngBase64 === 'string' ? sr.imagePngBase64 : null,
-        createdAt: typeof sr.createdAt === 'number' ? sr.createdAt : exportedAt,
+        strokes: normalizeStrokeList(sr.strokes),
+        color: normalizeHexColor(sr.color, '#0B2E6B'),
+        aspectRatio: isFiniteNumber(sr.aspectRatio) && sr.aspectRatio > 0 ? sr.aspectRatio : 2.4,
+        imagePngBase64: png,
+        createdAt: isFiniteNumber(sr.createdAt) ? sr.createdAt : exportedAt,
       });
     }
   }

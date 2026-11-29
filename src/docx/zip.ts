@@ -89,6 +89,9 @@ export function uint8ToBase64(bytes: Uint8Array): string {
 /** Decodes a standard base64 string into bytes. */
 export function base64ToUint8(b64: string): Uint8Array {
   const clean = b64.replace(/[\r\n\s]/g, '');
+  if (clean.length % 4 !== 0 || !/^[A-Za-z0-9+/]*={0,2}$/.test(clean)) {
+    throw new Error('Invalid base64 input');
+  }
   const pad = clean.endsWith('==') ? 2 : clean.endsWith('=') ? 1 : 0;
   const outLen = ((clean.length * 3) >> 2) - pad;
   const out = new Uint8Array(Math.max(0, outLen));
@@ -245,17 +248,55 @@ export function utf8Decode(bytes: Uint8Array): string {
   return out;
 }
 
+/** Upper bound for the number of entries a ZIP archive may contain. */
+export const MAX_ZIP_ENTRIES = 10_000;
+/** Upper bound for the size of an archive (and the sum of its payloads). */
+export const MAX_ZIP_BYTES = 512 * 1024 * 1024;
+
+const GP_ENCRYPTED = 0x0001;
+const GP_DATA_DESCRIPTOR = 0x0008;
+const UNIX_FILE_TYPE_MASK = 0o170000;
+const UNIX_SYMLINK = 0o120000;
+
+/** Validates and normalizes an entry name; throws `Unsafe ZIP entry path`. */
+function sanitizeEntryName(rawName: string): string {
+  if (!rawName || rawName.startsWith('/')) {
+    throw new Error(`Unsafe ZIP entry path: ${rawName}`);
+  }
+  for (let i = 0; i < rawName.length; i++) {
+    const code = rawName.charCodeAt(i);
+    // NUL / C0 / DEL / C1 control characters, backslashes and drive colons.
+    if (code < 0x20 || (code >= 0x7f && code <= 0x9f) || rawName[i] === '\\' || rawName[i] === ':') {
+      throw new Error(`Unsafe ZIP entry path: ${JSON.stringify(rawName)}`);
+    }
+  }
+  if (rawName.split('/').some((seg) => seg === '..' || seg === '.' || seg === '')) {
+    throw new Error(`Unsafe ZIP entry path: ${rawName}`);
+  }
+  return rawName;
+}
+
 /**
  * Reads a Store-mode (method 0) ZIP archive created by `buildZip()` and returns
  * a map of normalized relative path -> `Uint8Array` payload. Verifies CRC-32
- * checksums and rejects path traversal (`..` or leading `/`).
+ * checksums and rejects hostile archives: path traversal, `.` / `..` segments,
+ * backslashes, drive colons, control characters, duplicate names, encrypted or
+ * data-descriptor entries, symlink entries, more than `MAX_ZIP_ENTRIES`
+ * entries and archives beyond `MAX_ZIP_BYTES`.
+ *
+ * Every payload is an independent copy (`slice`), so a caller that keeps only
+ * one small entry (e.g. `manifest.json`) never pins the whole archive buffer.
  */
 export function readZip(archive: Uint8Array): Map<string, Uint8Array> {
   if (archive.length < 22) {
     throw new Error('Invalid ZIP archive: too short');
   }
+  if (archive.length > MAX_ZIP_BYTES) {
+    throw new Error('ZIP archive too large');
+  }
   const entries = new Map<string, Uint8Array>();
   let pos = 0;
+  let totalBytes = 0;
 
   while (pos + 4 <= archive.length) {
     const sig = readU32(archive, pos);
@@ -268,6 +309,13 @@ export function readZip(archive: Uint8Array): Map<string, Uint8Array> {
     }
     if (pos + 30 > archive.length) {
       throw new Error('Invalid ZIP archive: truncated local file header');
+    }
+    const flags = readU16(archive, pos + 6);
+    if ((flags & GP_ENCRYPTED) !== 0) {
+      throw new Error('Unsupported ZIP entry: encrypted');
+    }
+    if ((flags & GP_DATA_DESCRIPTOR) !== 0) {
+      throw new Error('Unsupported ZIP entry: data descriptor');
     }
     const method = readU16(archive, pos + 8);
     if (method !== 0) {
@@ -286,13 +334,16 @@ export function readZip(archive: Uint8Array): Map<string, Uint8Array> {
       throw new Error('Invalid ZIP archive: truncated entry payload');
     }
 
-    const rawName = utf8Decode(archive.subarray(nameStart, nameStart + nameLen)).replace(/\\/g, '/');
-    if (
-      !rawName ||
-      rawName.startsWith('/') ||
-      rawName.split('/').some((seg) => seg === '..' || seg === '')
-    ) {
-      throw new Error(`Unsafe ZIP entry path: ${rawName}`);
+    const rawName = sanitizeEntryName(utf8Decode(archive.subarray(nameStart, nameStart + nameLen)));
+    if (entries.has(rawName)) {
+      throw new Error(`Duplicate ZIP entry: ${rawName}`);
+    }
+    if (entries.size >= MAX_ZIP_ENTRIES) {
+      throw new Error('ZIP archive has too many entries');
+    }
+    totalBytes += compSize;
+    if (totalBytes > MAX_ZIP_BYTES) {
+      throw new Error('ZIP archive too large');
     }
 
     const payload = archive.slice(dataStart, dataEnd);
@@ -303,6 +354,34 @@ export function readZip(archive: Uint8Array): Map<string, Uint8Array> {
 
     entries.set(rawName, payload);
     pos = dataEnd;
+  }
+
+  // Central directory: reject symlinks / encrypted / data-descriptor records.
+  let seen = 0;
+  while (pos + 46 <= archive.length && readU32(archive, pos) === 0x02014b50) {
+    const flags = readU16(archive, pos + 8);
+    if ((flags & GP_ENCRYPTED) !== 0) {
+      throw new Error('Unsupported ZIP entry: encrypted');
+    }
+    if ((flags & GP_DATA_DESCRIPTOR) !== 0) {
+      throw new Error('Unsupported ZIP entry: data descriptor');
+    }
+    const nameLen = readU16(archive, pos + 28);
+    const extraLen = readU16(archive, pos + 30);
+    const commentLen = readU16(archive, pos + 32);
+    const externalAttrs = readU32(archive, pos + 38);
+    if (((externalAttrs >>> 16) & UNIX_FILE_TYPE_MASK) === UNIX_SYMLINK) {
+      throw new Error('Unsupported ZIP entry: symbolic link');
+    }
+    const name = sanitizeEntryName(utf8Decode(archive.subarray(pos + 46, pos + 46 + nameLen)));
+    if (!entries.has(name)) {
+      throw new Error(`Invalid ZIP archive: central directory entry without payload: ${name}`);
+    }
+    seen++;
+    pos += 46 + nameLen + extraLen + commentLen;
+  }
+  if (seen > entries.size) {
+    throw new Error('Invalid ZIP archive: duplicate central directory entries');
   }
 
   return entries;

@@ -1,6 +1,7 @@
 import { getDatabase } from '../db/database';
 import {
   COPY_PAGE_TEXT_SQL,
+  DELETE_PAGE_TEXT_SQL,
   PAGE_STATES_SQL,
   PAGE_TEXT_COLUMNS,
   SNIPPET_SQL,
@@ -37,6 +38,9 @@ interface StateRow {
   doc_created_at: number;
   ocr_key: string | null;
 }
+
+/** Search snippet plus the (1-based) page of the document it was found on. */
+export type SnippetWithPage = Snippet & { pageNumber?: number };
 
 export interface OcrStats {
   /** All pages of all documents. */
@@ -143,8 +147,8 @@ export class PageTextRepository {
    * Excerpt of the first page (in page order) of each document whose text
    * contains `term` (normalized search term).
    */
-  async snippets(documentIds: string[], term: string): Promise<Map<string, Snippet>> {
-    const out = new Map<string, Snippet>();
+  async snippets(documentIds: string[], term: string): Promise<Map<string, SnippetWithPage>> {
+    const out = new Map<string, SnippetWithPage>();
     if (!term || documentIds.length === 0) return out;
     const db = await getDatabase();
     const wanted = new Set(documentIds);
@@ -152,9 +156,15 @@ export class PageTextRepository {
     for (const r of rows) {
       if (!wanted.has(r.document_id)) continue;
       const s = findSnippet(r.text, term);
-      if (s) out.set(r.document_id, s);
+      if (s) out.set(r.document_id, { ...s, pageNumber: typeof r.n === 'number' ? r.n : undefined });
     }
     return out;
+  }
+
+  /** Removes the recognized text of a page (retake / crop / rotation made it stale). */
+  async deleteForPage(pageId: string): Promise<void> {
+    const db = await getDatabase();
+    await db.runAsync(DELETE_PAGE_TEXT_SQL, [pageId]);
   }
 }
 
