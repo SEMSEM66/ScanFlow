@@ -20,6 +20,7 @@ import {
   type LockConfig,
   type LockState,
 } from '../security/lockPolicy';
+import { safeWarn } from '../utils/safeLog';
 import { LockScreen } from './LockScreen';
 import { PinSetupModal } from './PinSetupModal';
 
@@ -43,6 +44,8 @@ interface AppLockContextValue {
   config: SecurityConfig | null;
   /** Re-read and apply the security settings (call after changing them). */
   reload: () => Promise<void>;
+  /** True when the app is currently locked or checking authentication. */
+  isLocked: boolean;
 }
 
 const AppLockContext = createContext<AppLockContextValue | null>(null);
@@ -121,7 +124,7 @@ export const AppLockOverlay: React.FC<{ children: React.ReactNode }> = ({ childr
       applyConfig(cfg);
       return true;
     } catch (err) {
-      console.warn('[AppLock] Security settings not readable:', err);
+      safeWarn('[AppLock] Security settings not readable:', err);
       return false;
     }
   }, [applyConfig]);
@@ -229,8 +232,10 @@ export const AppLockOverlay: React.FC<{ children: React.ReactNode }> = ({ childr
     await loadConfig();
   }, [loadConfig]);
 
-  const value = useMemo(() => ({ config, reload }), [config, reload]);
   const showCover = !config || lock.locked;
+  const isLocked = showCover;
+  const value = useMemo(() => ({ config, reload, isLocked }), [config, reload, isLocked]);
+
   // Legacy state migration: if App Lock was turned on without a ScanFlow PIN,
   // prompt the user to create a ScanFlow PIN as soon as the app is unlocked
   // so failed attempts never fall back to the iOS device passcode.
@@ -258,7 +263,7 @@ export const AppLockOverlay: React.FC<{ children: React.ReactNode }> = ({ childr
           try {
             await authService.setAppLockEnabled(false);
           } catch (err) {
-            console.warn('[AppLock] Could not disable app lock after PIN setup cancel:', err);
+            safeWarn('[AppLock] Could not disable app lock after PIN setup cancel:', err);
           }
           await loadConfig();
         }}

@@ -40,19 +40,30 @@ describe('PdfToolkitService pure URI & filename helpers (M1)', () => {
     expect(titleFromFileUri('', 'Fallback')).toBe('Fallback');
   });
 
-  it('identifies PDF URIs and MIME types accurately', () => {
+  it('identifies PDF URIs and MIME types accurately, ignoring query and fragment', () => {
     expect(isPdfUri('file:///tmp/test.pdf')).toBe(true);
     expect(isPdfUri('file:///tmp/TEST.PDF?foo=1')).toBe(true);
+    expect(isPdfUri('file:///tmp/test.pdf#page=2')).toBe(true);
+    expect(isPdfUri('file:///tmp/test.pdf?foo=1#frag')).toBe(true);
     expect(isPdfUri('file:///tmp/blob', 'application/pdf')).toBe(true);
     expect(isPdfUri('file:///tmp/photo.jpg')).toBe(false);
   });
 
-  it('identifies image URIs and MIME types accurately', () => {
+  it('identifies image URIs and MIME types accurately, ignoring query and fragment', () => {
     expect(isImageUri('file:///tmp/scan.jpg')).toBe(true);
     expect(isImageUri('file:///tmp/scan.HEIC')).toBe(true);
-    expect(isImageUri('file:///tmp/scan.png')).toBe(true);
+    expect(isImageUri('file:///tmp/scan.png?thumb=true')).toBe(true);
+    expect(isImageUri('file:///tmp/scan.png#frag')).toBe(true);
     expect(isImageUri('file:///tmp/file', 'image/jpeg')).toBe(true);
     expect(isImageUri('file:///tmp/doc.pdf')).toBe(false);
+  });
+
+  it('rejects malicious incoming file URLs with traversal or fragment exploits', async () => {
+    const exploitUrl = 'file:///docs/Inbox/%2e%2e/SQLite/scanflow.db#x.pdf';
+    const outcome = await pdfToolkitService.handleIncomingUrl(exploitUrl, {
+      defaultTitle: 'Exploit',
+    });
+    expect(outcome).toBeNull();
   });
 
   it('gracefully reports unavailable when importing a PDF in Expo Go (ScanFlowOcr === null)', async () => {

@@ -2,6 +2,8 @@ import * as DocumentPicker from 'expo-document-picker';
 import * as FileSystem from 'expo-file-system/legacy';
 import { ScanFlowOcr } from '../../modules/scanflow-ocr';
 import { isUnlocked } from '../entitlements';
+import { isSafeIncomingFileUrl, stripUriQueryAndFragment } from '../security/pathGuard';
+import { safeError } from '../utils/safeLog';
 import { ocrService } from './OcrService';
 import { saveScan } from './ScanImportService';
 import { storageService } from './StorageService';
@@ -19,7 +21,7 @@ const IMAGE_EXTENSIONS = new Set(['jpg', 'jpeg', 'png', 'heic', 'heif', 'webp', 
 /** Extracts a human-readable document title from a file URI or filename. */
 export function titleFromFileUri(uriOrName: string, fallback = 'Dokument'): string {
   try {
-    const rawLast = uriOrName.split('/').pop()?.split('?')[0] ?? uriOrName;
+    const rawLast = stripUriQueryAndFragment(uriOrName).split('/').pop() ?? uriOrName;
     const decoded = decodeURIComponent(rawLast);
     const withoutExt = decoded.replace(/\.[a-zA-Z0-9]{2,5}$/, '').trim();
     return withoutExt.length > 0 ? withoutExt : fallback;
@@ -30,13 +32,14 @@ export function titleFromFileUri(uriOrName: string, fallback = 'Dokument'): stri
 
 export function isPdfUri(uri: string, mimeType?: string | null): boolean {
   if (mimeType && mimeType.toLowerCase() === 'application/pdf') return true;
-  const clean = uri.split('?')[0].toLowerCase();
+  const clean = stripUriQueryAndFragment(uri).toLowerCase();
   return clean.endsWith('.pdf');
 }
 
 export function isImageUri(uri: string, mimeType?: string | null): boolean {
   if (mimeType && mimeType.toLowerCase().startsWith('image/')) return true;
-  const ext = uri.split('?')[0].split('.').pop()?.toLowerCase() ?? '';
+  const clean = stripUriQueryAndFragment(uri);
+  const ext = clean.split('.').pop()?.toLowerCase() ?? '';
   return IMAGE_EXTENSIONS.has(ext);
 }
 
@@ -127,7 +130,7 @@ export class PdfToolkitService {
       if (msg.toLowerCase().includes('password-locked')) {
         return { status: 'locked' };
       }
-      console.error('[PdfToolkitService] importPdfFile failed:', err);
+      safeError('[PdfToolkitService] importPdfFile failed:', err);
       return { status: 'failed', message: msg };
     } finally {
       for (const u of renderedUris) {
@@ -157,7 +160,7 @@ export class PdfToolkitService {
     const stagedUris: string[] = [];
     try {
       for (const u of sourceUris) {
-        const ext = u.split('?')[0].split('.').pop() || 'jpg';
+        const ext = stripUriQueryAndFragment(u).split('.').pop() || 'jpg';
         stagedUris.push(await this.stageIntoCacheIfNeeded(u, ext));
       }
       const saved = await saveScan({
@@ -175,7 +178,7 @@ export class PdfToolkitService {
         pageCount: saved.pageIds.length,
       };
     } catch (err) {
-      console.error('[PdfToolkitService] importImageFiles failed:', err);
+      safeError('[PdfToolkitService] importImageFiles failed:', err);
       return { status: 'failed' };
     } finally {
       for (const u of sourceUris) {
@@ -205,62 +208,65 @@ export class PdfToolkitService {
       return { status: 'cancelled' };
     }
 
-    const pdfAssets = picked.assets.filter((a) => isPdfUri(a.name || a.uri, a.mimeType));
-    const imageAssets = picked.assets.filter((a) => !isPdfUri(a.name || a.uri, a.mimeType));
+    const allAssets = picked.assets;
+    try {
+      const pdfAssets = allAssets.filter((a) => isPdfUri(a.name || a.uri, a.mimeType));
+      const imageAssets = allAssets.filter((a) => !isPdfUri(a.name || a.uri, a.mimeType));
 
-    if (pdfAssets.length > 0 && !this.canImportPdf) {
-      for (const asset of picked.assets) {
-        await storageService.deleteTempFile(asset.uri);
+      if (pdfAssets.length > 0 && !this.canImportPdf) {
+        return { status: 'unavailable' };
       }
-      return { status: 'unavailable' };
-    }
 
-    let lastOutcome: PdfImportOutcome | null = null;
-    let targetDocId = options.documentId;
+      let lastOutcome: PdfImportOutcome | null = null;
+      let targetDocId = options.documentId;
 
-    if (imageAssets.length > 0) {
-      const firstImageTitle =
-        imageAssets.length === 1 && imageAssets[0].name
-          ? titleFromFileUri(imageAssets[0].name, options.defaultTitle)
-          : options.defaultTitle;
-      const imgOutcome = await this.importImageFiles(
-        imageAssets.map((a) => a.uri),
-        {
-          title: firstImageTitle,
+      if (imageAssets.length > 0) {
+        const firstImageTitle =
+          imageAssets.length === 1 && imageAssets[0].name
+            ? titleFromFileUri(imageAssets[0].name, options.defaultTitle)
+            : options.defaultTitle;
+        const imgOutcome = await this.importImageFiles(
+          imageAssets.map((a) => a.uri),
+          {
+            title: firstImageTitle,
+            documentId: targetDocId,
+            onProgress: options.onProgress,
+          }
+        );
+        if (imgOutcome.status !== 'saved') {
+          return imgOutcome;
+        }
+        lastOutcome = imgOutcome;
+        if (options.documentId) {
+          targetDocId = imgOutcome.documentId;
+        }
+      }
+
+      for (const pdf of pdfAssets) {
+        const pdfTitle = pdf.name ? titleFromFileUri(pdf.name, options.defaultTitle) : undefined;
+        const pdfOutcome = await this.importPdfFile(pdf.uri, {
+          title: pdfTitle,
           documentId: targetDocId,
           onProgress: options.onProgress,
+        });
+        if (pdfOutcome.status !== 'saved') {
+          return pdfOutcome;
         }
-      );
-      if (imgOutcome.status !== 'saved') {
-        for (const pdf of pdfAssets) await storageService.deleteTempFile(pdf.uri);
-        return imgOutcome;
+        lastOutcome = pdfOutcome;
       }
-      lastOutcome = imgOutcome;
-      if (options.documentId) {
-        targetDocId = imgOutcome.documentId;
+
+      return lastOutcome ?? { status: 'cancelled' };
+    } finally {
+      for (const asset of allAssets) {
+        await storageService.deleteTempFile(asset.uri);
       }
     }
-
-    for (const pdf of pdfAssets) {
-      const pdfTitle = pdf.name ? titleFromFileUri(pdf.name, options.defaultTitle) : undefined;
-      const pdfOutcome = await this.importPdfFile(pdf.uri, {
-        title: pdfTitle,
-        documentId: targetDocId,
-        onProgress: options.onProgress,
-      });
-      if (pdfOutcome.status !== 'saved') {
-        return pdfOutcome;
-      }
-      lastOutcome = pdfOutcome;
-    }
-
-    return lastOutcome ?? { status: 'cancelled' };
   }
 
   /**
    * Handles an incoming `file://` URL when a user selects "Open in ScanFlow"
    * or shares a PDF/image to ScanFlow from Files, Mail, Safari, etc.
-   * Returns `null` if the URL is not a local file URL.
+   * Returns `null` if the URL is not a local file URL or violates sandbox safety.
    */
   async handleIncomingUrl(
     url: string,
@@ -269,7 +275,9 @@ export class PdfToolkitService {
       onProgress?: (current: number, total: number) => void;
     }
   ): Promise<PdfImportOutcome | null> {
-    if (!url || !url.startsWith('file://')) {
+    const docDir = FileSystem.documentDirectory ?? undefined;
+    const cacheDir = FileSystem.cacheDirectory ?? undefined;
+    if (!url || !isSafeIncomingFileUrl(url, docDir, cacheDir)) {
       return null;
     }
     if (isPdfUri(url)) {
@@ -307,11 +315,16 @@ export class PdfToolkitService {
     if (!uri) return;
     await storageService.deleteTempFile(uri);
     const docDir = FileSystem.documentDirectory;
-    if (docDir && uri.startsWith(`${docDir}Inbox/`) && !uri.includes('..')) {
-      try {
-        await FileSystem.deleteAsync(uri, { idempotent: true });
-      } catch {
-        // ignore
+    const cacheDir = FileSystem.cacheDirectory ?? undefined;
+    if (docDir && isSafeIncomingFileUrl(uri, docDir, cacheDir)) {
+      const cleanUri = stripUriQueryAndFragment(uri);
+      const inboxPrefix = `${docDir}Inbox/`;
+      if (cleanUri.startsWith(inboxPrefix)) {
+        try {
+          await FileSystem.deleteAsync(cleanUri, { idempotent: true });
+        } catch {
+          // ignore
+        }
       }
     }
   }

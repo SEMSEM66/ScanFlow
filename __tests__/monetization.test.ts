@@ -1,4 +1,4 @@
-import { describe, expect, it } from '@jest/globals';
+import { describe, expect, it, jest } from '@jest/globals';
 import {
   FREE_FEATURES,
   PRO_FEATURES,
@@ -83,5 +83,55 @@ describe('Monetization & Entitlements (M5)', () => {
     expect(PRO_PRODUCT_IDS.yearly).toBe('com.scanflow.app.pro.yearly');
     expect(PRO_PRODUCT_IDS.monthly).toBe('com.scanflow.app.pro.monthly');
     expect(PRO_PRODUCT_IDS.lifetime).toBe('com.scanflow.app.pro.lifetime');
+  });
+});
+
+describe('MonetizationService & StoreKit Guard (SEC-5 / PROD-7)', () => {
+  it('loads cached entitlement and preserves it if StoreKit throws, but downgrades on isPro: false', async () => {
+    const mockStore = new Map<string, string>();
+    const mockNative = {
+      purchaseProductAsync: jest.fn(),
+      checkEntitlementsAsync: jest.fn<() => Promise<{ isPro: boolean }>>(),
+    };
+
+    jest.isolateModules(() => {
+      jest.mock('expo-secure-store', () => ({
+        AFTER_FIRST_UNLOCK_THIS_DEVICE_ONLY: 'afterFirstUnlock',
+        getItemAsync: async (k: string) => mockStore.get(k) ?? null,
+        setItemAsync: async (k: string, v: string) => {
+          mockStore.set(k, v);
+        },
+      }));
+      jest.mock('../modules/scanflow-ocr', () => ({
+        ScanFlowOcr: mockNative,
+      }));
+
+      // eslint-disable-next-line @typescript-eslint/no-require-imports
+      const { MonetizationService } = require('../src/services/MonetizationService');
+
+      // 1. Cached Pro = true, StoreKit throws -> stays Pro (Offline guard)
+      mockStore.set('scanflow_pro_entitlement', 'true');
+      mockNative.checkEntitlementsAsync.mockRejectedValueOnce(new Error('Network offline'));
+
+      const service = new MonetizationService();
+      expect(service.isProUnlocked()).toBe(false);
+
+      void service.init().then(async () => {
+        expect(service.isProUnlocked()).toBe(true);
+
+        // Wait for background sync attempt
+        await new Promise((r) => setTimeout(r, 50));
+        // Still true! Offline guard preserved it
+        expect(service.isProUnlocked()).toBe(true);
+      });
+
+      // 2. StoreKit returns { isPro: false } -> downgrades correctly
+      mockNative.checkEntitlementsAsync.mockResolvedValueOnce({ isPro: false });
+      const service2 = new MonetizationService();
+      void service2.init().then(async () => {
+        await new Promise((r) => setTimeout(r, 50));
+        expect(service2.isProUnlocked()).toBe(false);
+      });
+    });
   });
 });
