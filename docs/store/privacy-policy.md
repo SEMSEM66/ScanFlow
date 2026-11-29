@@ -32,7 +32,11 @@ Alle gescannten Seiten, importierten Fotos, PDFs und durch Texterkennung extrahi
 - Ein optionaler ScanFlow-Sicherheitscode (PIN) wird mit dem kryptografischen Standardverfahren PBKDF2-HMAC-SHA256 (5.000 Runden, individuelles 16-Byte-Salt) gehasht und im geschützten iOS-Schlüsselbund (Keychain, *This Device Only*) abgelegt.
 
 ### d) In-App-Käufe & Abonnements (StoreKit 2)
-In-App-Käufe und Abonnements für ScanFlow Pro werden direkt über Apples native StoreKit 2 Programmierschnittstelle mit Apple abgewickelt. ScanFlow speichert keine Kreditkartendaten oder Zahlungsinformationen. Zur Freischaltung von Pro-Funktionen wird lediglich der von Apple digital signierte Berechtigungsnachweis (JWS) auf dem Gerät validiert und offline im sicheren Geräteschlüsselbund zwischengespeichert.
+In-App-Käufe und Abonnements für ScanFlow Pro werden direkt über Apples native StoreKit 2 Programmierschnittstelle mit Apple abgewickelt. ScanFlow speichert keine Kreditkartendaten oder Zahlungsinformationen. Zur Freischaltung von Pro-Funktionen wird die Berechtigung direkt mit Apple auf dem Gerät verifiziert und der resultierende Berechtigungsstatus (aktiv/inaktiv) offline im sicheren Geräteschlüsselbund (Keychain, *This Device Only*) zwischengespeichert.
+
+### e) Papierkorb (Zuletzt gelöscht) & Scan-Verlauf
+- Gelöschte Dokumente verbleiben zum Schutz vor versehentlichem Datenverlust standardmäßig für 30 Tage im lokalen Papierkorb (*Zuletzt gelöscht*) auf Ihrem Gerät und werden danach automatisch endgültig gelöscht. Sie können Dokumente jederzeit auch sofort manuell endgültig unwiderruflich löschen.
+- Der QR- und Barcode-Scanner enthält einen rein lokalen Verlauf, der standardmäßig **deaktiviert** ist und ausschließlich auf Ihrem Gerät verbleibt. Er kann in den Einstellungen jederzeit geleert oder deaktiviert werden.
 
 ---
 
@@ -44,7 +48,7 @@ Es findet **keine Weitergabe** von Daten an Dritte statt. Ein Export von Dokumen
 
 ## 4. Ihre Rechte (DSGVO)
 
-Da ScanFlow keine personenbezogenen Daten auf externen Servern verarbeitet oder speichert, befinden sich sämtliche Daten ausschließlich unter Ihrer direkten physischen Kontrolle auf Ihrem Gerät. Sie können alle Dokumente und Einstellungen jederzeit unmittelbar in der App oder durch Deinstallation der App rückstandslos löschen.
+Da ScanFlow keine personenbezogenen Daten auf externen Servern verarbeitet oder speichert, befinden sich sämtliche Daten ausschließlich unter Ihrer direkten physischen Kontrolle auf Ihrem Gerät. Sie können alle Dokumente und Einstellungen jederzeit unmittelbar in der App (einschließlich sofortiger endgültiger Löschung aus *Zuletzt gelöscht*) oder durch Deinstallation der App rückstandslos löschen.
 
 ---
 

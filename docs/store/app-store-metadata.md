@@ -134,7 +134,7 @@ FEATURES:
 • Full-library ZIP Backup & Restore via the Files app (iCloud Drive / local storage)
 
 🔒 PRIVACY & SECURITY
-• Secure App Lock via Face ID, Touch ID, or custom 6-digit ScanFlow PIN
+• Secure App Lock via Face ID, Touch ID, or custom 4- or 6-digit ScanFlow PIN
 • App switcher privacy blur and screenshot protection
 • 30-day Trash with one-tap restore
 • Built-in QR & SEPA payment code reader with safe URL previews

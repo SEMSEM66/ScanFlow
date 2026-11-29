@@ -20,3 +20,16 @@ Agents may not edit `.github/workflows/*` (G8). Now that `package-lock.json` is 
 +          npm ci
 ```
 (Keep `node scripts/patch-expo-modules-jsi.js` on line 83 untouched.) Commit and push it yourself.
+
+## #3 - Optional CI Compile Spike for Explicit PDFKit AES Encryption (`swarm/native-pdf-aes`)
+Under Guardrail G7, Swift native code cannot be compiled locally on Windows and cannot be merged into `swarm/integration` without CI verification.
+If you wish to configure Apple PDFKit with explicit 128-bit / 256-bit AES key lengths (`CGPDFContextEncryptionKeyLength` in `ScanFlowOcrModule.swift:348-351`):
+1. In PowerShell, create and push an isolated native feature branch:
+   ```powershell
+   git checkout -b swarm/native-pdf-aes swarm/integration
+   # make Swift edit in modules/scanflow-ocr/ios/ScanFlowOcrModule.swift
+   git commit -am "feat(native): specify explicit AES key length in PDFKit write options"
+   git push origin swarm/native-pdf-aes
+   ```
+2. In GitHub Actions, run a manual workflow on branch `swarm/native-pdf-aes` to verify that macOS Xcode compiles the CoreGraphics context dictionary cleanly.
+3. Sideload the artifact and verify password entry in the iOS Files app on your physical iPhone.
