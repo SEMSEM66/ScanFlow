@@ -7,7 +7,24 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ---
 
-## [2.0.0-rc] - 2026-11-06
+## [2.1.0] - Unreleased
+
+Continuous Improvement Program (Swarm), Round 0 baseline. Further rounds append to this section; version stays 2.1.0.
+
+### Added
+- `docs/SWARM_CHARTER.md`, `docs/SWARM_STATE.md`, `docs/SWARM_BACKLOG.md`, `docs/DECISIONS.md`, `docs/DEVICE_TEST_QUEUE.md`, `docs/NEEDS_USER.md`, `docs/DESIGN_REVIEW.md` and `docs/PERF.md` (swarm tracking and measured baselines).
+- `AGENTS.md` section 12 "Swarm Program Overrides".
+
+### Changed
+- `docs/ROADMAP.md` "Next Steps" now reflects the released `v2.0.0` on `main` and the active `swarm/integration` work.
+- `docs/ARCHITECTURE.md`: data model section documents schema v5 (v3 to v4 and v4 to v5 steps) and the runtime entitlement mode switch.
+
+### Fixed
+- `CHANGELOG.md`: heading `## [2.0.0-rc]` renamed to `## [2.0.0]` so the CI release-notes step (`index($0, "## [" ver "]") == 1`) finds the notes of `v2.0.0`.
+- Documentation drift against the code (schema version, entitlement default).
+
+---
+## [2.0.0] - 2026-11-06
 
 Phase V2 Milestone **M6 (Compliance, Legal & Store Package)**: Apple Privacy Manifest (`PrivacyInfo.xcprivacy`), localized permission descriptions, zero-network quality gate (`check:network`), in-app legal readers (Privacy, Terms, Open Source Licenses), and complete App Store package in `docs/store/` and `tools/store-screenshots/`.
 

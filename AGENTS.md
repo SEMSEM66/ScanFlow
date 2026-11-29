@@ -171,3 +171,14 @@ See `docs/ARCHITECTURE.md` → "Text recognition, search & searchable PDF".
 - **Never block the user:** recognition runs in the background, one page at a time, only in the foreground, via the serial image queue (`imagePipeline.renderForOcr()`, temp files in `storageService.ocrTempDir`, deleted afterwards) and paused during exports (`ocrService.hold()`). Failures leave the page without text (limited retries); they never break scanning, editing or exporting.
 - **Privacy:** recognized text is user data like the pages – stored only in the local SQLite database, never logged, never sent anywhere. Turning OCR off must offer to delete the text.
 - **PDF layer:** invisible text only (render mode 3) exactly over the words; the visible page image is never changed.
+
+---
+
+## 12. Swarm Program Overrides
+Under `docs/SWARM_CHARTER.md` (explicit user consent), and only where they conflict with the rules above:
+- (a) STOP gates that wait for a physical iPhone are replaced by `docs/DEVICE_TEST_QUEUE.md`.
+- (b) The `/design` mockups are a baseline, not a ceiling.
+- (c) The per-step `git push` cadence is replaced by local commits on `swarm/*` branches integrated into `swarm/integration`. Never run `git push`, never touch `main`.
+
+Every other AGENTS.md rule remains binding. Read `docs/SWARM_CHARTER.md` before working.
+
