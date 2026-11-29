@@ -1047,6 +1047,13 @@ export class DocumentRepository {
     return !!row;
   }
 
+  /** Returns all page IDs currently in the database (across active and trashed documents). */
+  async getAllPageIds(): Promise<string[]> {
+    const db = await getDatabase();
+    const rows = await db.getAllAsync<{ id: string }>('SELECT id FROM pages');
+    return rows.map((r) => r.id);
+  }
+
   /** Every document including those in Trash (backups keep Trash items). */
   async getAllIncludingTrashed(): Promise<Document[]> {
     const db = await getDatabase();

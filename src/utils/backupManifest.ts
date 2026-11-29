@@ -150,7 +150,12 @@ export function parseBackupManifest(jsonText: string): BackupManifest {
   if (obj.format !== 'scanflow-backup') {
     throw new Error('Invalid backup manifest: unrecognized format identifier');
   }
-  if (typeof obj.version !== 'number' || obj.version < 1 || obj.version > BACKUP_MANIFEST_VERSION) {
+  if (
+    typeof obj.version !== 'number' ||
+    !Number.isInteger(obj.version) ||
+    obj.version < 1 ||
+    obj.version > BACKUP_MANIFEST_VERSION
+  ) {
     throw new Error(`Unsupported backup manifest version: ${String(obj.version)}`);
   }
 

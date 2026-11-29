@@ -245,6 +245,42 @@ describe('restoreBackupZip: round trip', () => {
     expect(doc.document.createdAt).toBe(5);
     expect((await pageTextRepository.get('page_v1'))?.key).toBe('legacy');
   });
+
+  it('restores successfully when pages have been moved to another document by splitDocumentAtPage', async () => {
+    // 1. Create a 3-page document and backup
+    const docA = await makeDoc('SplitDoc', 3);
+    await saveCurrentOcr(docA.id);
+    const { uri } = await backupToFile();
+
+    // 2. Split docA so pages 2 and 3 move to docB
+    const docB = (await documentRepository.splitDocumentAtPage(docA.id, 2, 'SplitPart2'))!;
+    expect(docB).not.toBeNull();
+
+    // 3. Permanently delete docA (docB remains in library with original page IDs)
+    await documentRepository.permanentlyDelete(docA.id);
+    expect(await documentRepository.exists(docA.id)).toBe(false);
+    expect(await documentRepository.exists(docB.id)).toBe(true);
+
+    // 4. Restore the backup: docA is restored; page ID collision with docB is resolved conflict-free
+    const summary = await backupService.restoreBackupZip(uri);
+    expect(summary.documentsRestored).toBe(1);
+
+    const restoredDocA = (await documentRepository.getById(docA.id))!;
+    expect(restoredDocA.pages.length).toBe(3);
+    const docBPages = (await documentRepository.getById(docB.id))!.pages;
+    expect(docBPages.length).toBe(2);
+
+    // Assert that page IDs across both documents are disjoint (no constraint violations)
+    const allPageIds = [
+      ...restoredDocA.pages.map((p) => p.id),
+      ...docBPages.map((p) => p.id),
+    ];
+    expect(new Set(allPageIds).size).toBe(5);
+
+    // Assert OCR text is preserved on restored pages
+    const texts = await pageTextRepository.getForDocument(docA.id);
+    expect(texts.size).toBe(3);
+  });
 });
 
 describe('restoreBackupZip: all or nothing', () => {
@@ -271,21 +307,28 @@ describe('restoreBackupZip: all or nothing', () => {
     const b = await makeDoc('Zwei', 1);
     await folderRepository.create('Neu');
     const result = await backupService.createBackupZip();
-    const entries = readZip(base64ToUint8(files.get(result.zipUri)!));
-    const manifest = JSON.parse(utf8Decode(entries.get('manifest.json')!));
-    // second document reuses the first document's page id → primary-key violation inside the transaction
-    const pageA = manifest.documents.find((d: { id: string }) => d.id === a.id).pages[0].id;
-    manifest.documents.find((d: { id: string }) => d.id === b.id).pages[0].id = pageA;
-    const tampered = buildZip(Array.from(entries, ([name, data]) => ({ name, data: name === 'manifest.json' ? JSON.stringify(manifest) : data })));
-    const uri = `${CACHE_DIR}tampered.zip`;
-    files.set(uri, uint8ToBase64(tampered));
+    const { uri } = await backupToFile();
     wipeLibrary();
 
-    await expect(backupService.restoreBackupZip(uri)).rejects.toThrow();
-    expect(count('documents')).toBe(0);
-    expect(count('pages')).toBe(0);
-    expect(count('folders')).toBe(0); // folders were created inside the same transaction
-    expect(storedFiles()).toEqual([]); // staged JPEGs removed again
+    const origInsert = documentRepository.insertRestoredDocument.bind(documentRepository);
+    let calls = 0;
+    const spy = jest.spyOn(documentRepository, 'insertRestoredDocument').mockImplementation(async (input) => {
+      calls += 1;
+      if (calls === 2) {
+        throw new Error('mid-commit database error on second document');
+      }
+      return origInsert(input);
+    });
+
+    try {
+      await expect(backupService.restoreBackupZip(uri)).rejects.toThrow('mid-commit database error');
+      expect(count('documents')).toBe(0);
+      expect(count('pages')).toBe(0);
+      expect(count('folders')).toBe(0); // folders were created inside the same transaction
+      expect(storedFiles()).toEqual([]); // staged JPEGs removed again
+    } finally {
+      spy.mockRestore();
+    }
   });
 
   it('rejects an oversized backup file before reading it', async () => {

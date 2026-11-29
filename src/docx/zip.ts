@@ -356,8 +356,8 @@ export function readZip(archive: Uint8Array): Map<string, Uint8Array> {
     pos = dataEnd;
   }
 
-  // Central directory: reject symlinks / encrypted / data-descriptor records.
-  let seen = 0;
+  // Central directory: reject symlinks / encrypted / data-descriptor records and verify completeness.
+  const seenNames = new Set<string>();
   while (pos + 46 <= archive.length && readU32(archive, pos) === 0x02014b50) {
     const flags = readU16(archive, pos + 8);
     if ((flags & GP_ENCRYPTED) !== 0) {
@@ -369,6 +369,9 @@ export function readZip(archive: Uint8Array): Map<string, Uint8Array> {
     const nameLen = readU16(archive, pos + 28);
     const extraLen = readU16(archive, pos + 30);
     const commentLen = readU16(archive, pos + 32);
+    if (pos + 46 + nameLen + extraLen + commentLen > archive.length) {
+      throw new Error('Invalid ZIP archive: truncated central directory');
+    }
     const externalAttrs = readU32(archive, pos + 38);
     if (((externalAttrs >>> 16) & UNIX_FILE_TYPE_MASK) === UNIX_SYMLINK) {
       throw new Error('Unsupported ZIP entry: symbolic link');
@@ -377,11 +380,17 @@ export function readZip(archive: Uint8Array): Map<string, Uint8Array> {
     if (!entries.has(name)) {
       throw new Error(`Invalid ZIP archive: central directory entry without payload: ${name}`);
     }
-    seen++;
+    if (seenNames.has(name)) {
+      throw new Error('Invalid ZIP archive: duplicate central directory entries');
+    }
+    seenNames.add(name);
     pos += 46 + nameLen + extraLen + commentLen;
   }
-  if (seen > entries.size) {
-    throw new Error('Invalid ZIP archive: duplicate central directory entries');
+  if (seenNames.size !== entries.size) {
+    throw new Error('Invalid ZIP archive: central directory entry count mismatch');
+  }
+  if (pos + 22 > archive.length || readU32(archive, pos) !== 0x06054b50) {
+    throw new Error('Invalid ZIP archive: missing or invalid end of central directory');
   }
 
   return entries;

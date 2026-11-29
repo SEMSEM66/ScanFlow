@@ -420,6 +420,7 @@ export class BackupService {
     const staged: string[] = [];
     const prepared: RestoredDocumentInput[] = [];
     const ocrRecords: { pageId: string; entry: NonNullable<BackupPageEntry['ocrText']>; key: string }[] = [];
+    const usedPageIds = new Set<string>(await documentRepository.getAllPageIds());
     let stagedPages = 0;
     try {
       for (const docEntry of toRestore) {
@@ -433,8 +434,14 @@ export class BackupService {
           remainingRefs.set(p.originalPath, left);
           if (left <= 0) entries.delete(p.originalPath); // release the buffer as soon as it is on disk
 
+          let resolvedPageId = p.id;
+          if (!resolvedPageId || usedPageIds.has(resolvedPageId)) {
+            resolvedPageId = `page_restored_${Math.random().toString(36).substring(2, 9)}_${Date.now()}_${stagedPages}`;
+          }
+          usedPageIds.add(resolvedPageId);
+
           pages.push({
-            id: p.id,
+            id: resolvedPageId,
             originalUri: savedUri,
             filter: p.filter,
             rotation: p.rotation,
@@ -454,7 +461,7 @@ export class BackupService {
               manifest.version >= 2
                 ? ocrKey({ originalUri: savedUri, corners: p.corners, rotation: p.rotation })
                 : p.ocrText.ocrKey;
-            ocrRecords.push({ pageId: p.id, entry: p.ocrText, key });
+            ocrRecords.push({ pageId: resolvedPageId, entry: p.ocrText, key });
           }
 
           stagedPages += 1;

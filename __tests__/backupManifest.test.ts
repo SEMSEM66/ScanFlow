@@ -154,6 +154,7 @@ describe('Backup manifest v2', () => {
     expect(BACKUP_MANIFEST_VERSION).toBe(2);
     expect(parseBackupManifest(manifestJson({ version: 1 })).version).toBe(1);
     expect(parseBackupManifest(manifestJson({ version: 2 })).version).toBe(2);
+    expect(() => parseBackupManifest(manifestJson({ version: 1.5 }))).toThrow('Unsupported backup manifest version');
     expect(() => parseBackupManifest(manifestJson({ version: 3 }))).toThrow('Unsupported backup manifest version');
   });
 
@@ -274,6 +275,16 @@ describe('readZip hardening (SEC-4)', () => {
     const regular = ok();
     u32(regular, centralOffset(regular) + 38, (0o100644 << 16) >>> 0);
     expect(readZip(regular).has('a.txt')).toBe(true);
+  });
+
+  it('rejects an archive whose central directory was stripped or truncated', () => {
+    const valid = ok();
+    const truncated = valid.subarray(0, centralOffset(valid)); // stops right before Central Directory
+    expect(() => readZip(truncated)).toThrow('Invalid ZIP archive:');
+
+    // Truncated inside Central Directory
+    const cutMidCD = valid.subarray(0, centralOffset(valid) + 47);
+    expect(() => readZip(cutMidCD)).toThrow('truncated central directory');
   });
 
   it('rejects control characters, drive colons, backslashes and dot segments in names', () => {
