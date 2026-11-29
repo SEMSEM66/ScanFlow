@@ -18,9 +18,10 @@ import {
   serializeAdjustments,
   serializeCorners,
 } from '../imaging/pageState';
-import { parseAnnotations, serializeAnnotations } from '../imaging/annotations';
+import { parseAnnotations, serializeAnnotations, type PageAnnotation } from '../imaging/annotations';
+import type { Adjustments, FilterType, PageFormat, Quad, Rotation } from '../imaging/types';
 import { hasTag, parseTags, serializeTags, TRASH_RETENTION_MS } from '../utils/organization';
-import { documentSearchClauses } from '../db/textSearch';
+import { DELETE_PAGE_TEXT_SQL, documentSearchClauses } from '../db/textSearch';
 import { planPageExtraction, planPageSplit } from '../db/documentOperations';
 import { ocrKey } from '../ocr/text';
 import { storageService } from './StorageService';
@@ -110,6 +111,92 @@ function pageFiles(p: Pick<PageRow, 'original_uri' | 'preview_uri' | 'proxy_uri'
 }
 
 export class DocumentRepository {
+  /** Tail of the per-document mutation queue (see `withDocLock`). */
+  private docLocks = new Map<string, Promise<void>>();
+  /** In-flight page edits by page id (see `waitForPageWrites`). */
+  private pageWrites = new Map<string, Set<Promise<unknown>>>();
+
+  /**
+   * Serializes page mutations of one document (add / update / replace / delete /
+   * reorder / split / preview) so two UI actions can never interleave their
+   * read-modify-write cycles. Different documents never block each other.
+   */
+  private async withDocLock<T>(documentId: string, fn: () => Promise<T>): Promise<T> {
+    const prev = this.docLocks.get(documentId) ?? Promise.resolve();
+    let release!: () => void;
+    const gate = new Promise<void>((resolve) => {
+      release = resolve;
+    });
+    const tail = prev.then(() => gate);
+    this.docLocks.set(documentId, tail);
+    await prev;
+    try {
+      return await fn();
+    } finally {
+      release();
+      if (this.docLocks.get(documentId) === tail) this.docLocks.delete(documentId);
+    }
+  }
+
+  /** Registers an in-flight edit of `pageIds` so readers can wait for it. */
+  private trackPageWrite<T>(pageIds: string[], work: Promise<T>): Promise<T> {
+    const settled = work.then(
+      () => undefined,
+      () => undefined
+    );
+    for (const id of pageIds) {
+      let set = this.pageWrites.get(id);
+      if (!set) {
+        set = new Set();
+        this.pageWrites.set(id, set);
+      }
+      set.add(settled);
+    }
+    void settled.then(() => {
+      for (const id of pageIds) {
+        const set = this.pageWrites.get(id);
+        if (!set) continue;
+        set.delete(settled);
+        if (set.size === 0) this.pageWrites.delete(id);
+      }
+    });
+    return work;
+  }
+
+  /**
+   * Resolves once every edit of `pageId` that was started before the call has
+   * been committed (or has failed). Preview rendering awaits this barrier so it
+   * never reads a page row that an in-flight `updatePage` is about to change.
+   */
+  async waitForPageWrites(pageId: string): Promise<void> {
+    for (let guard = 0; guard < 50; guard++) {
+      const set = this.pageWrites.get(pageId);
+      if (!set || set.size === 0) break;
+      await Promise.all(Array.from(set));
+    }
+    // also drain document-level mutations that were queued before the call (e.g. "apply to all pages")
+    try {
+      const db = await getDatabase();
+      const owner = await db.getFirstAsync<{ document_id: string }>('SELECT document_id FROM pages WHERE id = ?', [pageId]);
+      const tail = owner ? this.docLocks.get(owner.document_id) : undefined;
+      if (tail) await tail;
+    } catch {
+      // a missing page / database error must never block rendering
+    }
+  }
+
+  /** Deletes files, ignoring (already missing / unreadable) failures. */
+  private async deleteFilesQuietly(uris: Iterable<string | null | undefined>): Promise<void> {
+    for (const uri of new Set(Array.from(uris))) {
+      if (!uri) continue;
+      try {
+        await storageService.deleteFile(uri);
+      } catch {
+        // best effort – the database no longer references the file
+      }
+    }
+  }
+
   async getAll(options?: DocumentFilterOptions): Promise<Document[]> {
     const db = await getDatabase();
     const whereClauses: string[] = ['deleted_at IS NULL'];
@@ -198,7 +285,13 @@ export class DocumentRepository {
         now,
       ]
     );
-    await this.addPages(docId, input.pages);
+    try {
+      await this.addPages(docId, input.pages);
+    } catch (err) {
+      // never leave an empty ghost document behind when the pages could not be stored
+      await db.runAsync('DELETE FROM documents WHERE id = ?', [docId]).catch(() => undefined);
+      throw err;
+    }
     const doc = await this.getById(docId);
     return doc!.document;
   }
@@ -207,52 +300,76 @@ export class DocumentRepository {
    * Appends pages to a document. Files outside app storage are copied in;
    * files already inside scanflow/ (pipeline imports) are used as they are.
    * Returns the ids of the new pages (in order).
+   *
+   * File copies happen OUTSIDE the SQLite transaction (it must not stay open
+   * across slow disk IO). The rows are inserted in one transaction; if anything
+   * fails, every file copied by this call is removed again.
    */
   async addPages(documentId: string, pages: NewPageInput[]): Promise<string[]> {
-    const db = await getDatabase();
-    const now = Date.now();
-    const last = await db.getFirstAsync<{ n: number | null }>('SELECT MAX(page_number) AS n FROM pages WHERE document_id = ?', [documentId]);
-    let pageNumber = last?.n ?? 0;
-    const ids: string[] = [];
-    for (let i = 0; i < pages.length; i++) {
-      const page = pages[i];
-      pageNumber++;
-      const pageId = newId('page', i);
-      ids.push(pageId);
-      const originalUri = storageService.isStored(page.originalUri)
-        ? page.originalUri
-        : await storageService.saveImage(page.originalUri, `doc_${documentId}_p${pageNumber}_orig`);
-      const previewUri =
-        page.previewUri && page.previewUri !== page.originalUri
-          ? storageService.isStored(page.previewUri)
-            ? page.previewUri
-            : await storageService.saveImage(page.previewUri, `doc_${documentId}_p${pageNumber}_prev`)
-          : originalUri;
-      await db.runAsync(
-        `INSERT INTO pages (id, document_id, page_number, original_uri, preview_uri, filter, rotation, corners, page_format, adjustments, annotations, proxy_uri, render_key, created_at, updated_at)
-         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
-        [
-          pageId,
-          documentId,
-          pageNumber,
-          originalUri,
-          previewUri,
-          normalizeFilter(page.filter ?? 'original'),
-          normalizeRotation(page.rotation ?? 0),
-          serializeCorners(page.corners ?? null),
-          normalizePageFormat(page.pageFormat),
-          serializeAdjustments(page.adjustments ? normalizeAdjustments(page.adjustments) : null),
-          serializeAnnotations(page.annotations),
-          page.proxyUri ?? null,
-          previewUri !== originalUri ? page.renderKey ?? null : null,
-          now,
-          now,
-        ]
-      );
-    }
-    await this.refreshSummary(documentId);
-    return ids;
+    return this.withDocLock(documentId, async () => {
+      const db = await getDatabase();
+      const now = Date.now();
+      const last = await db.getFirstAsync<{ n: number | null }>('SELECT MAX(page_number) AS n FROM pages WHERE document_id = ?', [documentId]);
+      let pageNumber = last?.n ?? 0;
+      const ids: string[] = [];
+      const copied: string[] = [];
+      const rows: unknown[][] = [];
+      try {
+        for (let i = 0; i < pages.length; i++) {
+          const page = pages[i];
+          pageNumber++;
+          const pageId = newId('page', i);
+          ids.push(pageId);
+          let originalUri = page.originalUri;
+          if (!storageService.isStored(page.originalUri)) {
+            originalUri = await storageService.saveImage(page.originalUri, `doc_${documentId}_p${pageNumber}_orig`);
+            copied.push(originalUri);
+          }
+          let previewUri = originalUri;
+          if (page.previewUri && page.previewUri !== page.originalUri) {
+            if (storageService.isStored(page.previewUri)) {
+              previewUri = page.previewUri;
+            } else {
+              previewUri = await storageService.saveImage(page.previewUri, `doc_${documentId}_p${pageNumber}_prev`);
+              copied.push(previewUri);
+            }
+          }
+          rows.push([
+            pageId,
+            documentId,
+            pageNumber,
+            originalUri,
+            previewUri,
+            normalizeFilter(page.filter ?? 'original'),
+            normalizeRotation(page.rotation ?? 0),
+            serializeCorners(page.corners ?? null),
+            normalizePageFormat(page.pageFormat),
+            serializeAdjustments(page.adjustments ? normalizeAdjustments(page.adjustments) : null),
+            serializeAnnotations(page.annotations),
+            page.proxyUri ?? null,
+            previewUri !== originalUri ? page.renderKey ?? null : null,
+            now,
+            now,
+          ]);
+        }
+        await db.withTransactionAsync(async () => {
+          for (const params of rows) {
+            await db.runAsync(
+              `INSERT INTO pages (id, document_id, page_number, original_uri, preview_uri, filter, rotation, corners, page_format, adjustments, annotations, proxy_uri, render_key, created_at, updated_at)
+               VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+              params as (string | number | null)[]
+            );
+          }
+          await this.refreshSummary(documentId);
+        });
+      } catch (err) {
+        await this.deleteFilesQuietly(copied);
+        throw err;
+      }
+      return ids;
+    });
   }
+
 
   /** Recomputes page_count and thumbnail (preview of page 1). */
   async refreshSummary(documentId: string): Promise<void> {
@@ -440,16 +557,22 @@ export class DocumentRepository {
     }
   }
 
-  /** Permanently deletes a document and all of its page image files from disk. */
+  /**
+   * Permanently deletes a document and all of its page image files from disk.
+   * Database first (one statement, cascades to pages / page_text), files after:
+   * a crash in between leaves orphan files at worst, never ghost documents
+   * whose page images are gone.
+   */
   async permanentlyDelete(id: string): Promise<void> {
-    const db = await getDatabase();
-    const pageRows = await db.getAllAsync<PageRow>(`SELECT ${PAGE_COLUMNS} FROM pages WHERE document_id = ?`, [id]);
-
-    for (const page of pageRows) {
-      for (const f of pageFiles(page)) await storageService.deleteFile(f);
-    }
-
-    await db.runAsync('DELETE FROM documents WHERE id = ?', [id]);
+    await this.withDocLock(id, async () => {
+      const db = await getDatabase();
+      const pageRows = await db.getAllAsync<PageRow>(`SELECT ${PAGE_COLUMNS} FROM pages WHERE document_id = ?`, [id]);
+      const files = pageRows.flatMap((page) => pageFiles(page));
+      await db.withTransactionAsync(async () => {
+        await db.runAsync('DELETE FROM documents WHERE id = ?', [id]);
+      });
+      await this.deleteFilesQuietly(files);
+    });
   }
 
   /** Permanently deletes all documents currently in Trash. */
@@ -475,29 +598,54 @@ export class DocumentRepository {
     return expired.length;
   }
 
-  /** Helper that clones a list of existing DocumentPages (files + state) into NewPageInputs. */
+  /**
+   * Helper that clones a list of existing DocumentPages (files + state) into NewPageInputs.
+   * The cloned preview is NOT copied (it is re-rendered on demand: `previewUri`
+   * = `originalUri`, `renderKey` = null), which saves a third of the file copies.
+   * If a copy fails, the files copied so far are removed again.
+   */
   private async clonePages(pages: DocumentPage[]): Promise<NewPageInput[]> {
     const copied: NewPageInput[] = [];
-    for (const p of pages) {
-      const originalUri = await storageService.saveImage(p.originalUri, 'orig_copy');
-      const proxyUri =
-        p.proxyUri && p.proxyUri !== p.originalUri ? await storageService.saveImage(p.proxyUri, 'proxy_copy', 'proxies') : null;
-      const previewUri =
-        p.previewUri && p.previewUri !== p.originalUri ? await storageService.saveImage(p.previewUri, 'prev_copy', 'renders') : originalUri;
-      copied.push({
-        originalUri,
-        previewUri,
-        proxyUri: proxyUri ?? (p.proxyUri ? originalUri : null),
-        renderKey: previewUri !== originalUri ? p.renderKey : null,
-        filter: p.filter,
-        rotation: p.rotation,
-        corners: p.corners,
-        pageFormat: p.pageFormat,
-        adjustments: p.adjustments,
-        annotations: p.annotations,
-      });
+    const copiedFiles: string[] = [];
+    try {
+      for (const p of pages) {
+        const originalUri = await storageService.saveImage(p.originalUri, 'orig_copy');
+        copiedFiles.push(originalUri);
+        let proxyUri: string | null = null;
+        if (p.proxyUri && p.proxyUri !== p.originalUri) {
+          proxyUri = await storageService.saveImage(p.proxyUri, 'proxy_copy', 'proxies');
+          copiedFiles.push(proxyUri);
+        } else if (p.proxyUri) {
+          proxyUri = originalUri;
+        }
+        copied.push({
+          originalUri,
+          previewUri: originalUri,
+          proxyUri,
+          renderKey: null,
+          filter: p.filter,
+          rotation: p.rotation,
+          corners: p.corners,
+          pageFormat: p.pageFormat,
+          adjustments: p.adjustments,
+          annotations: p.annotations,
+        });
+      }
+    } catch (err) {
+      await this.deleteFilesQuietly(copiedFiles);
+      throw err;
     }
     return copied;
+  }
+
+  /** Creates a document from cloned pages; removes the cloned files again if that fails. */
+  private async createFromClones(input: CreateDocumentInput): Promise<Document> {
+    try {
+      return await this.create(input);
+    } catch (err) {
+      await this.deleteFilesQuietly(input.pages.flatMap((p) => [p.originalUri, p.proxyUri]));
+      throw err;
+    }
   }
 
   /** Copies recognized OCR text rows from source pages to newly created target pages. */
@@ -523,7 +671,7 @@ export class DocumentRepository {
     if (!existing) return null;
     const { document, pages } = existing;
     const copied = await this.clonePages(pages);
-    const created = await this.create({ title: `${document.title} (${copySuffix})`, folderId: document.folderId, pages: copied });
+    const created = await this.createFromClones({ title: `${document.title} (${copySuffix})`, folderId: document.folderId, pages: copied });
     await this.copyOcrTextForClonedPages(pages, created.id);
     return created;
   }
@@ -551,7 +699,7 @@ export class DocumentRepository {
     }
     if (sourcePages.length === 0) return null;
     const copied = await this.clonePages(sourcePages);
-    const created = await this.create({
+    const created = await this.createFromClones({
       title: newTitle,
       folderId: resolvedFolderId ?? null,
       pages: copied,
@@ -579,7 +727,7 @@ export class DocumentRepository {
     const pageById = new Map(existing.pages.map((p) => [p.id, p]));
     const pagesToExtract = orderedIds.map((id) => pageById.get(id)!).filter(Boolean);
     const copied = await this.clonePages(pagesToExtract);
-    const created = await this.create({
+    const created = await this.createFromClones({
       title: newTitle,
       folderId: existing.document.folderId,
       pages: copied,
@@ -592,6 +740,7 @@ export class DocumentRepository {
    * Splits `sourceDocId` at 1-based `splitPageNumber` (>= 2):
    * - Pages 1 .. splitPageNumber - 1 stay in `sourceDocId`
    * - Pages splitPageNumber .. N move into a new document (`newTitle`) in the same folder
+   *   (which also inherits Trash state, favorite flag and tags of the source)
    * Since pages are moved in SQLite (`UPDATE pages SET document_id = ?, page_number = ?`),
    * all image files and `page_text` rows stay attached without duplicating storage.
    */
@@ -600,59 +749,99 @@ export class DocumentRepository {
     splitPageNumber: number,
     newTitle: string
   ): Promise<Document | null> {
-    const existing = await this.getById(sourceDocId);
-    if (!existing) return null;
-    const plan = planPageSplit(
-      existing.pages.map((p) => p.id),
-      splitPageNumber
-    );
-    if (!plan) return null;
-
-    const db = await getDatabase();
-    const newDocId = newId('doc');
-    const now = Date.now();
-
-    await db.withTransactionAsync(async () => {
-      await db.runAsync(
-        'INSERT INTO documents (id, title, folder_id, page_count, thumbnail_uri, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?)',
-        [newDocId, newTitle.trim(), existing.document.folderId, 0, null, now, now]
+    return this.withDocLock(sourceDocId, async () => {
+      const existing = await this.getById(sourceDocId);
+      if (!existing) return null;
+      const plan = planPageSplit(
+        existing.pages.map((p) => p.id),
+        splitPageNumber
       );
-      for (let i = 0; i < plan.movePageIds.length; i++) {
-        await db.runAsync(
-          'UPDATE pages SET document_id = ?, page_number = ?, updated_at = ? WHERE id = ?',
-          [newDocId, i + 1, now, plan.movePageIds[i]]
-        );
-      }
-      for (let i = 0; i < plan.keepPageIds.length; i++) {
-        await db.runAsync(
-          'UPDATE pages SET page_number = ?, updated_at = ? WHERE id = ?',
-          [i + 1, now, plan.keepPageIds[i]]
-        );
-      }
-    });
+      if (!plan) return null;
 
-    await this.refreshSummary(sourceDocId);
-    await this.refreshSummary(newDocId);
-    const created = await this.getById(newDocId);
-    return created ? created.document : null;
+      const db = await getDatabase();
+      const newDocId = newId('doc');
+      const now = Date.now();
+      const src = existing.document;
+
+      await db.withTransactionAsync(async () => {
+        await db.runAsync(
+          'INSERT INTO documents (id, title, folder_id, page_count, thumbnail_uri, deleted_at, is_favorite, tags, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)',
+          [
+            newDocId,
+            newTitle.trim(),
+            src.folderId,
+            0,
+            null,
+            src.deletedAt ?? null,
+            src.isFavorite ? 1 : 0,
+            serializeTags(src.tags),
+            now,
+            now,
+          ]
+        );
+        for (let i = 0; i < plan.movePageIds.length; i++) {
+          await db.runAsync('UPDATE pages SET document_id = ?, page_number = ?, updated_at = ? WHERE id = ?', [
+            newDocId,
+            i + 1,
+            now,
+            plan.movePageIds[i],
+          ]);
+        }
+        for (let i = 0; i < plan.keepPageIds.length; i++) {
+          await db.runAsync('UPDATE pages SET page_number = ?, updated_at = ? WHERE id = ?', [i + 1, now, plan.keepPageIds[i]]);
+        }
+        await this.refreshSummary(sourceDocId);
+        await this.refreshSummary(newDocId);
+      });
+
+      const created = await this.getById(newDocId);
+      return created ? created.document : null;
+    });
   }
 
-  /** Updates the edit state of a page (does not touch files). */
-  async updatePage(pageId: string, updates: PageEditState): Promise<void> {
+  /**
+   * Updates the edit state of a page (does not touch files). Changing corners
+   * or rotation makes the recognized text stale, so it is purged in the same
+   * transaction (it must never stay searchable after a crop-out or rotation).
+   */
+  updatePage(pageId: string, updates: PageEditState): Promise<void> {
+    // tracked synchronously so `waitForPageWrites` sees the edit from the moment it was requested
+    return this.trackPageWrite(
+      [pageId],
+      (async () => {
+        const db = await getDatabase();
+        const owner = await db.getFirstAsync<{ document_id: string }>('SELECT document_id FROM pages WHERE id = ?', [pageId]);
+        if (!owner) return;
+        await this.withDocLock(owner.document_id, () => this.updatePageLocked(pageId, updates));
+      })()
+    );
+  }
+
+  private async updatePageLocked(pageId: string, updates: PageEditState, resetRenderKey = false): Promise<void> {
     const db = await getDatabase();
+    const current = await db.getFirstAsync<Pick<PageRow, 'corners' | 'rotation'>>(
+      'SELECT corners, rotation FROM pages WHERE id = ?',
+      [pageId]
+    );
+    if (!current) return;
     const setClauses: string[] = ['updated_at = ?'];
     const params: (string | number | null)[] = [Date.now()];
+    let invalidatesText = false;
     if (updates.filter !== undefined) {
       setClauses.push('filter = ?');
       params.push(normalizeFilter(updates.filter));
     }
     if (updates.rotation !== undefined) {
+      const rotation = normalizeRotation(updates.rotation);
+      if (rotation !== normalizeRotation(current.rotation)) invalidatesText = true;
       setClauses.push('rotation = ?');
-      params.push(normalizeRotation(updates.rotation));
+      params.push(rotation);
     }
     if (updates.corners !== undefined) {
+      const corners = serializeCorners(updates.corners);
+      if (corners !== serializeCorners(parseCorners(current.corners))) invalidatesText = true;
       setClauses.push('corners = ?');
-      params.push(serializeCorners(updates.corners));
+      params.push(corners);
     }
     if (updates.pageFormat !== undefined) {
       setClauses.push('page_format = ?');
@@ -666,15 +855,37 @@ export class DocumentRepository {
       setClauses.push('annotations = ?');
       params.push(serializeAnnotations(updates.annotations));
     }
+    if (resetRenderKey) setClauses.push('render_key = NULL');
     params.push(pageId);
-    await db.runAsync(`UPDATE pages SET ${setClauses.join(', ')} WHERE id = ?`, params);
+    await db.withTransactionAsync(async () => {
+      await db.runAsync(`UPDATE pages SET ${setClauses.join(', ')} WHERE id = ?`, params);
+      if (invalidatesText) await db.runAsync(DELETE_PAGE_TEXT_SQL, [pageId]);
+    });
   }
 
-  /** Same edit state for every page of a document (e.g. "apply to all pages"). */
+  /** Same edit state for every page of a document (e.g. "apply to all pages"), atomically. */
   async updateAllPages(documentId: string, updates: Pick<PageEditState, 'filter' | 'adjustments'>): Promise<void> {
     const db = await getDatabase();
     const rows = await db.getAllAsync<{ id: string }>('SELECT id FROM pages WHERE document_id = ?', [documentId]);
-    for (const r of rows) await this.updatePage(r.id, updates);
+    await this.trackPageWrite(
+      rows.map((r) => r.id),
+      this.withDocLock(documentId, async () => {
+        const now = Date.now();
+        const setClauses: string[] = ['updated_at = ?', 'render_key = NULL'];
+        const params: (string | number | null)[] = [now];
+        if (updates.filter !== undefined) {
+          setClauses.push('filter = ?');
+          params.push(normalizeFilter(updates.filter));
+        }
+        if (updates.adjustments !== undefined) {
+          setClauses.push('adjustments = ?');
+          params.push(serializeAdjustments(updates.adjustments));
+        }
+        await db.withTransactionAsync(async () => {
+          await db.runAsync(`UPDATE pages SET ${setClauses.join(', ')} WHERE document_id = ?`, [...params, documentId]);
+        });
+      })
+    );
   }
 
   async getPage(pageId: string): Promise<DocumentPage | null> {
@@ -683,71 +894,198 @@ export class DocumentRepository {
     return row ? mapPage(row) : null;
   }
 
-  /** Stores a new rendered preview; deletes the previous render file. */
+  /** Stores a new rendered preview; deletes the previous render file (after the database is consistent). */
   async setPreview(pageId: string, previewUri: string, renderKeyValue: string): Promise<void> {
     const db = await getDatabase();
-    const row = await db.getFirstAsync<PageRow>(`SELECT ${PAGE_COLUMNS} FROM pages WHERE id = ?`, [pageId]);
-    if (!row) {
-      await storageService.deleteFile(previewUri);
+    const first = await db.getFirstAsync<PageRow>(`SELECT ${PAGE_COLUMNS} FROM pages WHERE id = ?`, [pageId]);
+    if (!first) {
+      await this.deleteFilesQuietly([previewUri]);
       return;
     }
-    await db.runAsync('UPDATE pages SET preview_uri = ?, render_key = ? WHERE id = ?', [previewUri, renderKeyValue, pageId]);
-    const old = row.preview_uri;
-    if (old && old !== previewUri && old !== row.original_uri && old !== row.proxy_uri && old !== row.legacy_original_uri) {
-      await storageService.deleteFile(old);
-    }
-    if (row.page_number === 1) await this.refreshSummary(row.document_id);
+    await this.withDocLock(first.document_id, async () => {
+      const row = await db.getFirstAsync<PageRow>(`SELECT ${PAGE_COLUMNS} FROM pages WHERE id = ?`, [pageId]);
+      if (!row) {
+        await this.deleteFilesQuietly([previewUri]);
+        return;
+      }
+      await db.withTransactionAsync(async () => {
+        await db.runAsync('UPDATE pages SET preview_uri = ?, render_key = ? WHERE id = ?', [previewUri, renderKeyValue, pageId]);
+        if (row.page_number === 1) await this.refreshSummary(row.document_id);
+      });
+      const old = row.preview_uri;
+      if (old && old !== previewUri && old !== row.original_uri && old !== row.proxy_uri && old !== row.legacy_original_uri) {
+        await this.deleteFilesQuietly([old]);
+      }
+    });
   }
 
-  /** Sets new source files (retake / legacy upgrade). Old files are deleted unless still referenced. */
-  async replacePageSource(
+  /**
+   * Sets new source files (retake / legacy upgrade). Old files are deleted unless still referenced.
+   * The recognized text of the old image is purged in the same transaction.
+   */
+  replacePageSource(
     pageId: string,
     source: { originalUri: string; proxyUri: string | null },
     edit: PageEditState = {}
   ): Promise<void> {
-    const db = await getDatabase();
-    const row = await db.getFirstAsync<PageRow>(`SELECT ${PAGE_COLUMNS} FROM pages WHERE id = ?`, [pageId]);
-    if (!row) return;
-    await db.runAsync(
-      'UPDATE pages SET original_uri = ?, proxy_uri = ?, preview_uri = ?, render_key = NULL, updated_at = ? WHERE id = ?',
-      [source.originalUri, source.proxyUri, source.originalUri, Date.now(), pageId]
+    return this.trackPageWrite(
+      [pageId],
+      (async () => {
+        const db = await getDatabase();
+        const first = await db.getFirstAsync<PageRow>(`SELECT ${PAGE_COLUMNS} FROM pages WHERE id = ?`, [pageId]);
+        if (!first) return;
+        await this.withDocLock(first.document_id, async () => {
+          const row = await db.getFirstAsync<PageRow>(`SELECT ${PAGE_COLUMNS} FROM pages WHERE id = ?`, [pageId]);
+          if (!row) return;
+          await db.withTransactionAsync(async () => {
+            await db.runAsync(
+              'UPDATE pages SET original_uri = ?, proxy_uri = ?, preview_uri = ?, render_key = NULL, updated_at = ? WHERE id = ?',
+              [source.originalUri, source.proxyUri, source.originalUri, Date.now(), pageId]
+            );
+            await db.runAsync(DELETE_PAGE_TEXT_SQL, [pageId]);
+          });
+          if (Object.keys(edit).length > 0) await this.updatePageLocked(pageId, edit);
+          if (row.page_number === 1) await this.refreshSummary(row.document_id);
+          const keep = new Set([source.originalUri, source.proxyUri, row.legacy_original_uri]);
+          await this.deleteFilesQuietly([row.original_uri, row.preview_uri, row.proxy_uri].filter((f) => f && !keep.has(f)));
+        });
+      })()
     );
-    if (Object.keys(edit).length > 0) await this.updatePage(pageId, edit);
-    const keep = new Set([source.originalUri, source.proxyUri, row.legacy_original_uri]);
-    for (const f of [row.original_uri, row.preview_uri, row.proxy_uri]) {
-      if (f && !keep.has(f)) await storageService.deleteFile(f);
-    }
-    if (row.page_number === 1) await this.refreshSummary(row.document_id);
   }
 
-  /** Deletes one page (row + files) and renumbers the remaining pages. */
+  /** Deletes one page (row + files) and renumbers the remaining pages. Database first, files after. */
   async deletePage(pageId: string): Promise<void> {
     const db = await getDatabase();
-    const row = await db.getFirstAsync<PageRow>(`SELECT ${PAGE_COLUMNS} FROM pages WHERE id = ?`, [pageId]);
-    if (!row) return;
-    await db.runAsync('DELETE FROM pages WHERE id = ?', [pageId]);
-    for (const f of pageFiles(row)) await storageService.deleteFile(f);
-    const rest = await db.getAllAsync<{ id: string }>('SELECT id FROM pages WHERE document_id = ? ORDER BY page_number ASC', [
-      row.document_id,
-    ]);
-    await this.writeOrder(rest.map((r) => r.id));
-    await this.refreshSummary(row.document_id);
+    const first = await db.getFirstAsync<PageRow>(`SELECT ${PAGE_COLUMNS} FROM pages WHERE id = ?`, [pageId]);
+    if (!first) return;
+    await this.withDocLock(first.document_id, async () => {
+      const row = await db.getFirstAsync<PageRow>(`SELECT ${PAGE_COLUMNS} FROM pages WHERE id = ?`, [pageId]);
+      if (!row) return;
+      const files = pageFiles(row);
+      await db.withTransactionAsync(async () => {
+        await db.runAsync('DELETE FROM pages WHERE id = ?', [pageId]);
+        const rest = await db.getAllAsync<{ id: string }>('SELECT id FROM pages WHERE document_id = ? ORDER BY page_number ASC', [
+          row.document_id,
+        ]);
+        await this.writeOrderRows(db, rest.map((r) => r.id));
+        await this.refreshSummary(row.document_id);
+      });
+      await this.deleteFilesQuietly(files);
+    });
   }
 
   /** Persists a new page order (ids in display order). */
   async reorderPages(documentId: string, orderedPageIds: string[]): Promise<void> {
-    await this.writeOrder(orderedPageIds);
-    await this.refreshSummary(documentId);
-  }
-
-  private async writeOrder(ids: string[]): Promise<void> {
-    const db = await getDatabase();
-    await db.withTransactionAsync(async () => {
-      for (let i = 0; i < ids.length; i++) {
-        await db.runAsync('UPDATE pages SET page_number = ? WHERE id = ?', [i + 1, ids[i]]);
-      }
+    await this.withDocLock(documentId, async () => {
+      const db = await getDatabase();
+      await db.withTransactionAsync(async () => {
+        await this.writeOrderRows(db, orderedPageIds);
+        await this.refreshSummary(documentId);
+      });
     });
   }
+
+  private async writeOrderRows(db: Awaited<ReturnType<typeof getDatabase>>, ids: string[]): Promise<void> {
+    for (let i = 0; i < ids.length; i++) {
+      await db.runAsync('UPDATE pages SET page_number = ? WHERE id = ?', [i + 1, ids[i]]);
+    }
+  }
+
+  /**
+   * Inserts a document restored from a backup: original ids, timestamps, Trash
+   * state, favorite flag, tags and page states are kept. The page image files
+   * must already be in app storage. No transaction of its own – the caller
+   * (BackupService) wraps folders, signatures, documents, pages and page text
+   * in ONE transaction so a failed restore leaves the database untouched.
+   */
+  async insertRestoredDocument(input: RestoredDocumentInput): Promise<void> {
+    const db = await getDatabase();
+    await db.runAsync(
+      'INSERT INTO documents (id, title, folder_id, page_count, thumbnail_uri, deleted_at, is_favorite, tags, title_auto, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)',
+      [
+        input.id,
+        input.title.trim(),
+        input.folderId,
+        input.pages.length,
+        input.pages[0]?.originalUri ?? null,
+        input.deletedAt,
+        input.isFavorite ? 1 : 0,
+        serializeTags(input.tags),
+        input.titleAuto ? 1 : 0,
+        input.createdAt,
+        input.updatedAt,
+      ]
+    );
+    for (let i = 0; i < input.pages.length; i++) {
+      const p = input.pages[i];
+      await db.runAsync(
+        `INSERT INTO pages (id, document_id, page_number, original_uri, preview_uri, filter, rotation, corners, page_format, adjustments, annotations, proxy_uri, render_key, created_at, updated_at)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, NULL, NULL, ?, ?)`,
+        [
+          p.id,
+          input.id,
+          i + 1,
+          p.originalUri,
+          p.originalUri,
+          normalizeFilter(p.filter),
+          normalizeRotation(p.rotation),
+          serializeCorners(p.corners),
+          normalizePageFormat(p.pageFormat),
+          serializeAdjustments(normalizeAdjustments(p.adjustments)),
+          serializeAnnotations(p.annotations),
+          p.createdAt,
+          p.updatedAt,
+        ]
+      );
+    }
+  }
+
+  /** True when a document with this id exists (Trash included). */
+  async exists(id: string): Promise<boolean> {
+    const db = await getDatabase();
+    const row = await db.getFirstAsync<{ id: string }>('SELECT id FROM documents WHERE id = ?', [id]);
+    return !!row;
+  }
+
+  /** Returns all page IDs currently in the database (across active and trashed documents). */
+  async getAllPageIds(): Promise<string[]> {
+    const db = await getDatabase();
+    const rows = await db.getAllAsync<{ id: string }>('SELECT id FROM pages');
+    return rows.map((r) => r.id);
+  }
+
+  /** Every document including those in Trash (backups keep Trash items). */
+  async getAllIncludingTrashed(): Promise<Document[]> {
+    const db = await getDatabase();
+    const rows = await db.getAllAsync<DocumentRow>(`SELECT ${DOCUMENT_COLUMNS} FROM documents ORDER BY created_at ASC`);
+    return rows.map(mapDocument);
+  }
+}
+
+export interface RestoredPageInput {
+  id: string;
+  originalUri: string;
+  filter: FilterType;
+  rotation: Rotation;
+  corners: Quad | null;
+  pageFormat: PageFormat;
+  adjustments: Adjustments;
+  annotations: PageAnnotation[];
+  createdAt: number;
+  updatedAt: number;
+}
+
+export interface RestoredDocumentInput {
+  id: string;
+  title: string;
+  folderId: string | null;
+  isFavorite: boolean;
+  tags: string[];
+  titleAuto: boolean;
+  deletedAt: number | null;
+  createdAt: number;
+  updatedAt: number;
+  pages: RestoredPageInput[];
 }
 
 export const documentRepository = new DocumentRepository();

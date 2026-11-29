@@ -9,6 +9,7 @@ import {
 } from '../src/db/schema';
 import {
   COPY_PAGE_TEXT_SQL,
+  DELETE_PAGE_TEXT_SQL,
   PAGE_STATES_SQL,
   SNIPPET_SQL,
   UPSERT_PAGE_TEXT_SQL,
@@ -183,5 +184,22 @@ describe('page_text rows', () => {
 
   it('rejects text for pages that do not exist', () => {
     expect(() => db.run(UPSERT_PAGE_TEXT_SQL, ['ghost', 'k', 'apple-vision', '', '', '', '[]', 1])).toThrow();
+  });
+});
+
+describe('snippets skip trashed documents and purge stale text (SKEP-2)', () => {
+  it('does not return text of documents in the Trash', () => {
+    db.run('UPDATE documents SET deleted_at = 5 WHERE id = ?', ['d-letter']);
+    const rows = db.all<{ document_id: string }>(SNIPPET_SQL, ['%muller%']);
+    expect(rows.map((r) => r.document_id)).not.toContain('d-letter'); // OLD SNIPPET_SQL: trashed text leaked into search results
+    db.run('UPDATE documents SET deleted_at = NULL WHERE id = ?', ['d-letter']);
+    expect(db.all<{ document_id: string }>(SNIPPET_SQL, ['%muller%']).map((r) => r.document_id)).toEqual(['d-letter']);
+  });
+
+  it('DELETE_PAGE_TEXT_SQL removes the text of exactly one page', () => {
+    db.run(DELETE_PAGE_TEXT_SQL, ['p2']);
+    const left = db.all<{ page_id: string }>('SELECT page_id FROM page_text ORDER BY page_id').map((r) => r.page_id);
+    expect(left).toEqual(['p1', 'p3', 'p5']);
+    expect(search('Müller')).toEqual([]);
   });
 });
