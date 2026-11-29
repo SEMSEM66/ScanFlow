@@ -29,14 +29,14 @@ ScanFlow incorporates encryption strictly in the following capacities:
 - **EAR Exemption:** **Note 4 to Category 5, Part 2** excludes cryptography that is limited to authentication, digital signatures, or the execution of copy-protected software.
 
 ### B. Standard OS Keychain Storage
-- **Implementation:** `expo-secure-store` delegating to Apple's native iOS Keychain (`kSecAttrAccessibleAfterFirstUnlockThisDeviceOnly`).
-- **Purpose:** Storing user PIN hashes, entitlement cache, and review prompt counters locally.
+- **Implementation:** `expo-secure-store` delegating to Apple's native iOS Keychain (`kSecAttrAccessibleWhenUnlockedThisDeviceOnly` for PIN hashes and secret items; `kSecAttrAccessibleAfterFirstUnlockThisDeviceOnly` for configuration options).
+- **Purpose:** Storing user PIN hashes, entitlement cache, and review prompt counters locally on this device only.
 - **EAR Exemption:** Uses standard OS-provided cryptographic facilities of iOS.
 
 ### C. Standard PDFKit Encryption
-- **Implementation:** Native Apple `PDFKit` `PDFDocument.write(to:withOptions:)` using standard Apple OS libraries (`modules/scanflow-ocr/ios/ScanFlowOcrModule.swift`).
+- **Implementation:** Native Apple `PDFKit` `PDFDocument.write(to:withOptions:)` with `userPasswordOption` and `ownerPasswordOption` using standard Apple OS libraries (`modules/scanflow-ocr/ios/ScanFlowOcrModule.swift`).
 - **Purpose:** User-optional password protection for exported PDF files.
-- **EAR Exemption:** Operating system provided encryption and standard document packaging.
+- **EAR Exemption:** Operating system provided encryption and standard document packaging. Uses standard Apple PDFKit/CoreGraphics default encryption key lengths.
 
 ### D. Zero Network Cryptography / Zero Proprietary Ciphers
 - ScanFlow contains **no proprietary or non-standard ciphers**.
