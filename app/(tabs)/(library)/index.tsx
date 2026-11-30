@@ -10,11 +10,12 @@ import {
   Alert,
   TouchableOpacity,
 } from 'react-native';
-import { SafeAreaView } from 'react-native-safe-area-context';
+import { SafeAreaView, useSafeAreaInsets } from 'react-native-safe-area-context';
 import { Icon } from '../../../src/components/ui/Icon';
 import { Stack, useRouter, useFocusEffect } from 'expo-router';
 import { capsule, corner, hairline, radius, useTheme } from '../../../src/theme';
 import { useTranslation } from '../../../src/i18n';
+import { getLibraryEmptyState } from '../../../src/utils/libraryEmptyState';
 import {
   folderRepository,
   documentRepository,
@@ -43,18 +44,39 @@ export default function LibraryScreen() {
   const { t, formatString } = useTranslation();
   const router = useRouter();
   const scanner = useScanner();
+  const insets = useSafeAreaInsets();
 
   // Data State
   const [loading, setLoading] = useState(true);
   const [refreshing, setRefreshing] = useState(false);
   const [folders, setFolders] = useState<Folder[]>([]);
   const [documents, setDocuments] = useState<Document[]>([]);
+  const [totalCount, setTotalCount] = useState(0);
+  const [dbError, setDbError] = useState<Error | null>(null);
   // Text excerpts of the search hits (recognized text), by document id
   const [snippets, setSnippets] = useState<Map<string, Snippet>>(new Map());
   const [selectedFolderId, setSelectedFolderId] = useState<string | null>(null);
   const [searchQuery, setSearchQuery] = useState('');
   const [sortBy, setSortBy] = useState<SortOption>('date_desc');
   const isSearching = searchQuery.trim().length > 0;
+
+  // Search debounce ref (150ms typing debounce, 0ms on clear and focus)
+  const searchDebounceTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
+
+  const handleSearchChange = (text: string) => {
+    if (searchDebounceTimer.current) {
+      clearTimeout(searchDebounceTimer.current);
+      searchDebounceTimer.current = null;
+    }
+    const clean = text.trim();
+    if (clean.length === 0) {
+      setSearchQuery('');
+    } else {
+      searchDebounceTimer.current = setTimeout(() => {
+        setSearchQuery(text);
+      }, 150);
+    }
+  };
 
   // Modals State
   const [activeDocForAction, setActiveDocForAction] = useState<Document | null>(null);
@@ -89,7 +111,8 @@ export default function LibraryScreen() {
     const seq = ++loadSeq.current;
     try {
       const query = searchQuery.trim();
-      const [fetchedFolders, fetchedDocs, fetchedTrashCount, fetchedTags] = await Promise.all([
+      const hasActiveFilter = selectedFolderId !== null || query.length > 0 || selectedTag !== null || favoritesOnly;
+      const [fetchedFolders, fetchedDocs, fetchedTrashCount, fetchedTags, unfilteredDocs] = await Promise.all([
         folderRepository.getAll(),
         documentRepository.getAll({
           folderId: selectedFolderId,
@@ -100,7 +123,9 @@ export default function LibraryScreen() {
         }),
         documentRepository.getTrashCount(),
         documentRepository.getAllTags(),
+        hasActiveFilter ? documentRepository.getAll({}) : Promise.resolve(null),
       ]);
+      const fetchedTotal = unfilteredDocs ? unfilteredDocs.length : fetchedDocs.length;
       const term = snippetTerm(query);
       let found = new Map<string, Snippet>();
       if (term.length > 0 && fetchedDocs.length > 0) {
@@ -116,11 +141,16 @@ export default function LibraryScreen() {
       if (seq !== loadSeq.current) return; // a newer search is already running
       setFolders(fetchedFolders);
       setDocuments(fetchedDocs);
+      setTotalCount(fetchedTotal);
+      setDbError(null);
       setSnippets(found);
       setTrashCount(fetchedTrashCount);
       setAllTags(fetchedTags);
     } catch (err) {
       console.error('[LibraryScreen] Error loading data from SQLite:', err);
+      if (seq === loadSeq.current) {
+        setDbError(err instanceof Error ? err : new Error(String(err)));
+      }
     } finally {
       if (seq === loadSeq.current) {
         setLoading(false);
@@ -400,25 +430,58 @@ export default function LibraryScreen() {
 
   const handleBatchDelete = async () => {
     if (orderedSelectedIds.length === 0) return;
-    try {
-      const ids = [...orderedSelectedIds];
-      exitSelectMode();
-      await documentRepository.deleteMany(ids);
-      await loadData();
-    } catch {
-      Alert.alert(t.common.error, t.library.deleteDocumentFailed);
-    }
+    const count = orderedSelectedIds.length;
+    Alert.alert(
+      formatString(count === 1 ? t.library.batchDeleteTitleOne : t.library.batchDeleteTitle, { count }),
+      formatString(t.library.batchDeleteConfirm, { count }),
+      [
+        { text: t.common.cancel, style: 'cancel' },
+        {
+          text: t.common.delete,
+          style: 'destructive',
+          onPress: async () => {
+            try {
+              const ids = [...orderedSelectedIds];
+              exitSelectMode();
+              await documentRepository.deleteMany(ids);
+              await loadData();
+            } catch {
+              Alert.alert(t.common.error, t.library.deleteDocumentFailed);
+            }
+          },
+        },
+      ]
+    );
   };
 
   const selectedFolder = folders.find((f) => f.id === selectedFolderId) ?? null;
+  const isFiltered = isSearching || selectedFolderId !== null || favoritesOnly || selectedTag !== null;
+  const filterType = favoritesOnly
+    ? 'favorites'
+    : selectedFolderId !== null
+      ? 'folder'
+      : isSearching
+        ? 'search'
+        : selectedTag !== null
+          ? 'tag'
+          : 'none';
+
+  const emptyVm = getLibraryEmptyState({
+    totalDocumentCount: totalCount,
+    filteredDocumentCount: documents.length,
+    isFiltered,
+    filterType,
+    folderName: selectedFolder?.name,
+    error: dbError,
+  });
 
   return (
     <SafeAreaView style={[styles.container, { backgroundColor: colors.background }]} edges={['left', 'right']}>
       <Stack.Screen options={{
         headerSearchBarOptions: {
           placeholder: ocrService.available ? t.library.searchPlaceholderText : t.library.searchPlaceholder,
-          onChangeText: (event) => setSearchQuery(event.nativeEvent.text),
-          onCancelButtonPress: () => setSearchQuery(''),
+          onChangeText: (event) => handleSearchChange(event.nativeEvent.text),
+          onCancelButtonPress: () => handleSearchChange(''),
           hideWhenScrolling: false,
           autoCapitalize: 'none',
         },
@@ -454,6 +517,8 @@ export default function LibraryScreen() {
         keyExtractor={(item) => item.id}
         numColumns={2}
         columnWrapperStyle={styles.columnWrapper}
+        windowSize={7}
+        maxToRenderPerBatch={8}
         contentInsetAdjustmentBehavior="automatic"
         keyboardDismissMode="on-drag"
         contentContainerStyle={[
@@ -469,13 +534,13 @@ export default function LibraryScreen() {
                   {formatString(t.library.selectedCount, { count: selectedIds.size })}
                 </Text>
                 {documents.length > 0 ? (
-                  <TouchableOpacity onPress={handleToggleSelectAll} style={styles.selectionHeaderBtn}>
+                  <TouchableOpacity onPress={handleToggleSelectAll} hitSlop={{ top: 8, bottom: 8, left: 8, right: 8 }} style={styles.selectionHeaderBtn}>
                     <Text style={[typography.subhead, { color: colors.primary }]}>
                       {selectedIds.size === documents.length ? t.library.deselectAll : t.library.selectAll}
                     </Text>
                   </TouchableOpacity>
                 ) : null}
-                <TouchableOpacity onPress={exitSelectMode} style={[styles.selectionHeaderBtn, { marginLeft: 12 }]}>
+                <TouchableOpacity onPress={exitSelectMode} hitSlop={{ top: 8, bottom: 8, left: 8, right: 8 }} style={[styles.selectionHeaderBtn, { marginLeft: 12 }]}>
                   <Text style={[typography.subhead, { color: colors.primary, fontWeight: '600' }]}>
                     {t.common.done}
                   </Text>
@@ -494,7 +559,9 @@ export default function LibraryScreen() {
               <Chip
                 icon="star.fill"
                 label={t.favorites.title}
-                tint="#F5A623"
+                tint={colors.favoriteText}
+                selectedFill={colors.favorite}
+                selectedTint={colors.onPrimary}
                 selected={favoritesOnly}
                 onPress={() => setFavoritesOnly((v) => !v)}
               />
@@ -545,41 +612,85 @@ export default function LibraryScreen() {
         }
         ListEmptyComponent={loading && !refreshing ? (
           <View style={styles.centerContainer}><ActivityIndicator size="small" color={colors.primary} /></View>
-        ) : (
+        ) : emptyVm.kind === 'error' ? (
           <View style={styles.emptyContainer}>
             <View style={[styles.emptyIconCircle, { backgroundColor: colors.surfaceSubdued }]}>
-              <Icon name={selectedFolder && !isSearching ? 'folder' : 'doc.text'} size={48} color={colors.primary} />
+              <Icon name="exclamationmark.triangle" size={48} color={colors.dangerText} />
             </View>
             <Text style={[styles.emptyTitle, typography.title2, { color: colors.textPrimary, marginTop: spacing.base }]}>
-              {isSearching
-                ? t.common.noItems
-                : selectedFolder
-                  ? formatString(t.library.emptyFolderTitle, { folder: selectedFolder.name })
-                  : t.library.emptyTitle}
+              {t.common.error}
             </Text>
             <Text style={[styles.emptySubtitle, typography.body, { color: colors.textSecondary, marginTop: spacing.xs, marginHorizontal: spacing.xl }]}>
-              {isSearching ? t.library.noResultsHint : t.library.emptySubtitle}
+              {emptyVm.subtitleKey}
             </Text>
-            {!isSearching && <Button icon="camera" title={t.library.startScan} onPress={() => scanner.scan()} disabled={scanner.busy} style={{ marginTop: spacing.xl }} />}
-            {!isSearching && <Button variant="plain" size="medium" icon="photo.on.rectangle" title={t.scan.importPhotos} onPress={() => scanner.importFromLibrary()} disabled={scanner.busy} style={{ marginTop: spacing.md }} />}
-            {!isSearching && <Button variant="plain" size="medium" icon="doc.badge.plus" title={t.library.importFiles} onPress={() => void handleImportFiles()} disabled={scanner.busy || toolkitBusyText !== null} style={{ marginTop: spacing.xs }} />}
-            {!isSearching && selectedFolder ? (
+            <Button
+              title={t.security.retry}
+              icon="arrow.clockwise"
+              onPress={() => {
+                setLoading(true);
+                void loadData();
+              }}
+              style={{ marginTop: spacing.xl }}
+            />
+          </View>
+        ) : emptyVm.kind === 'emptyFilter' ? (
+          <View style={styles.emptyContainer}>
+            <View style={[styles.emptyIconCircle, { backgroundColor: colors.surfaceSubdued }]}>
+              <Icon
+                name={emptyVm.icon as any}
+                size={48}
+                color={filterType === 'favorites' ? colors.favorite : colors.primary}
+              />
+            </View>
+            <Text style={[styles.emptyTitle, typography.title2, { color: colors.textPrimary, marginTop: spacing.base }]}>
+              {filterType === 'favorites'
+                ? t.library.noFavorites
+                : filterType === 'folder' && selectedFolder
+                  ? formatString(t.library.emptyFolderTitle, { folder: selectedFolder.name })
+                  : t.common.noItems}
+            </Text>
+            <Text style={[styles.emptySubtitle, typography.body, { color: colors.textSecondary, marginTop: spacing.xs, marginHorizontal: spacing.xl }]}>
+              {isSearching ? t.library.noResultsHint : t.library.resetFilterSubtitle}
+            </Text>
+            <Button
+              variant="tinted"
+              size="medium"
+              icon="xmark.circle"
+              title={t.library.resetFilter}
+              onPress={() => {
+                setSelectedFolderId(null);
+                setFavoritesOnly(false);
+                setSelectedTag(null);
+                setSearchQuery('');
+              }}
+              style={{ marginTop: spacing.lg }}
+            />
+            {selectedFolder ? (
               <View style={styles.emptyFolderActions}>
                 <Button
-                  variant="tinted"
+                  variant="plain"
                   size="medium"
                   icon="ellipsis.circle"
                   title={t.library.manageFolder}
                   onPress={() => setActiveFolderForOptions(selectedFolder)}
                 />
-                <Button
-                  variant="plain"
-                  size="medium"
-                  title={t.library.showAllDocuments}
-                  onPress={() => setSelectedFolderId(null)}
-                />
               </View>
             ) : null}
+          </View>
+        ) : (
+          <View style={styles.emptyContainer}>
+            <View style={[styles.emptyIconCircle, { backgroundColor: colors.surfaceSubdued }]}>
+              <Icon name="doc.text" size={48} color={colors.primary} />
+            </View>
+            <Text style={[styles.emptyTitle, typography.title2, { color: colors.textPrimary, marginTop: spacing.base }]}>
+              {t.library.emptyTitle}
+            </Text>
+            <Text style={[styles.emptySubtitle, typography.body, { color: colors.textSecondary, marginTop: spacing.xs, marginHorizontal: spacing.xl }]}>
+              {t.library.emptySubtitle}
+            </Text>
+            {!isSearching && <Button icon="camera" title={t.library.startScan} onPress={() => scanner.scan()} disabled={scanner.busy} style={{ marginTop: spacing.xl }} />}
+            {!isSearching && <Button variant="plain" size="medium" icon="photo.on.rectangle" title={t.scan.importPhotos} onPress={() => scanner.importFromLibrary()} disabled={scanner.busy} style={{ marginTop: spacing.md }} />}
+            {!isSearching && <Button variant="plain" size="medium" icon="doc.badge.plus" title={t.library.importFiles} onPress={() => void handleImportFiles()} disabled={scanner.busy || toolkitBusyText !== null} style={{ marginTop: spacing.xs }} />}
           </View>
         )}
         renderItem={({ item }) => (
@@ -608,16 +719,17 @@ export default function LibraryScreen() {
 
       {/* Multi-select bottom action bar */}
       {selectMode && selectedIds.size > 0 ? (
-        <View style={[styles.batchBar, { backgroundColor: colors.surface, borderColor: colors.borderLight }]}>
+        <View style={[styles.batchBar, { backgroundColor: colors.surface, borderColor: colors.borderLight, bottom: Math.max(92, insets.bottom + 64) }]}>
           <TouchableOpacity
             activeOpacity={0.7}
             onPress={handleBatchMove}
             style={styles.batchActionBtn}
+            hitSlop={{ top: 4, bottom: 4, left: 4, right: 4 }}
             accessibilityRole="button"
           >
             <Icon name="folder" size={20} color={colors.primary} />
-            <Text numberOfLines={1} style={[typography.caption2, { color: colors.textPrimary, marginTop: 4 }]}>
-              {t.library.moveToFolder}
+            <Text numberOfLines={1} adjustsFontSizeToFit style={[typography.caption2, { color: colors.textPrimary, marginTop: 4 }]}>
+              {t.common.move}
             </Text>
           </TouchableOpacity>
           <TouchableOpacity
@@ -625,10 +737,11 @@ export default function LibraryScreen() {
             onPress={handleBatchMerge}
             disabled={selectedIds.size < 2}
             style={[styles.batchActionBtn, selectedIds.size < 2 && { opacity: 0.4 }]}
+            hitSlop={{ top: 4, bottom: 4, left: 4, right: 4 }}
             accessibilityRole="button"
           >
             <Icon name="doc.on.doc" size={20} color={colors.primary} />
-            <Text numberOfLines={1} style={[typography.caption2, { color: colors.textPrimary, marginTop: 4 }]}>
+            <Text numberOfLines={1} adjustsFontSizeToFit style={[typography.caption2, { color: colors.textPrimary, marginTop: 4 }]}>
               {t.library.mergeSelected}
             </Text>
           </TouchableOpacity>
@@ -636,10 +749,11 @@ export default function LibraryScreen() {
             activeOpacity={0.7}
             onPress={() => void handleBatchToggleFavorite()}
             style={styles.batchActionBtn}
+            hitSlop={{ top: 4, bottom: 4, left: 4, right: 4 }}
             accessibilityRole="button"
           >
-            <Icon name="star" size={20} color="#F5A623" />
-            <Text numberOfLines={1} style={[typography.caption2, { color: colors.textPrimary, marginTop: 4 }]}>
+            <Icon name="star" size={20} color={colors.favorite} />
+            <Text numberOfLines={1} adjustsFontSizeToFit style={[typography.caption2, { color: colors.textPrimary, marginTop: 4 }]}>
               {t.favorites.title}
             </Text>
           </TouchableOpacity>
@@ -648,10 +762,11 @@ export default function LibraryScreen() {
             onPress={() => void handleBatchExport()}
             disabled={toolkitBusyText !== null}
             style={styles.batchActionBtn}
+            hitSlop={{ top: 4, bottom: 4, left: 4, right: 4 }}
             accessibilityRole="button"
           >
             <Icon name="square.and.arrow.up" size={20} color={colors.primary} />
-            <Text numberOfLines={1} style={[typography.caption2, { color: colors.textPrimary, marginTop: 4 }]}>
+            <Text numberOfLines={1} adjustsFontSizeToFit style={[typography.caption2, { color: colors.textPrimary, marginTop: 4 }]}>
               {t.common.share}
             </Text>
           </TouchableOpacity>
@@ -659,11 +774,12 @@ export default function LibraryScreen() {
             activeOpacity={0.7}
             onPress={() => void handleBatchDelete()}
             style={styles.batchActionBtn}
+            hitSlop={{ top: 4, bottom: 4, left: 4, right: 4 }}
             accessibilityRole="button"
           >
-            <Icon name="trash" size={20} color={colors.danger} />
-            <Text numberOfLines={1} style={[typography.caption2, { color: colors.danger, marginTop: 4 }]}>
-              {t.trash.title}
+            <Icon name="trash" size={20} color={colors.dangerText} />
+            <Text numberOfLines={1} adjustsFontSizeToFit style={[typography.caption2, { color: colors.dangerText, marginTop: 4 }]}>
+              {t.common.delete}
             </Text>
           </TouchableOpacity>
         </View>
@@ -784,9 +900,9 @@ const styles = StyleSheet.create({
     ...corner(radius.md),
   },
   selectionHeaderBtn: {
-    minHeight: 32,
+    minHeight: 44,
     justifyContent: 'center',
-    paddingHorizontal: 4,
+    paddingHorizontal: 8,
   },
   batchBar: {
     position: 'absolute',
@@ -803,9 +919,10 @@ const styles = StyleSheet.create({
   },
   batchActionBtn: {
     flex: 1,
+    minHeight: 44,
     alignItems: 'center',
     justifyContent: 'center',
     paddingVertical: 4,
-    paddingHorizontal: 4,
+    paddingHorizontal: 2,
   },
 });
