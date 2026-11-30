@@ -79,8 +79,8 @@ export const LegalModal: React.FC<LegalModalProps> = ({ visible, type, onClose }
               </Text>
               <Text style={[typography.body, styles.paragraph, { color: colors.textSecondary }]}>
                 {isDe
-                  ? 'Alle Dokumente, Seitenbilder und durch Texterkennung (Apple Vision) extrahierten Texte verbleiben ausschließlich in der isolierten Sandbox-Umgebung Ihres iPhones (lokale SQLite-Datenbank und verschlüsseltes iOS-Dateisystem). Datensicherungen werden nur dann erstellt, wenn Sie die Backup-Funktion über die Dateien-App manuell anstoßen.'
-                  : 'All documents, page images, and text extracted via Apple Vision OCR remain strictly inside your iPhone’s sandboxed container (local SQLite database and encrypted iOS file system). Backups are created only when you manually initiate a backup via the Files app.'}
+                  ? 'Alle Dokumente, Seitenbilder und durch Texterkennung (Apple Vision) extrahierten Texte verbleiben ausschließlich in der isolierten Sandbox-Umgebung Ihres iPhones (lokale SQLite-Datenbank und verschlüsseltes iOS-Dateisystem). Gelöschte Dokumente verbleiben 30 Tage im lokalen Papierkorb (Zuletzt gelöscht), bevor sie endgültig entfernt werden. Der optionale QR-Code-Verlauf wird ausschließlich lokal und erst nach expliziter Aktivierung gespeichert. Datensicherungen werden nur dann erstellt, wenn Sie die Backup-Funktion über die Dateien-App manuell anstoßen.'
+                  : 'All documents, page images, and text extracted via Apple Vision OCR remain strictly inside your iPhone’s sandboxed container (local SQLite database and encrypted iOS file system). Deleted documents are retained for 30 days in the local Trash before permanent removal. The optional QR scan history is stored strictly on-device only when enabled. Backups are created only when you manually initiate a backup via the Files app.'}
               </Text>
 
               <Text style={[typography.bodyBold, styles.heading, { color: colors.textPrimary }]}>
@@ -106,8 +106,8 @@ export const LegalModal: React.FC<LegalModalProps> = ({ visible, type, onClose }
               </Text>
               <Text style={[typography.body, styles.paragraph, { color: colors.textSecondary }]}>
                 {isDe
-                  ? 'Abonnements und Käufe werden über Apples StoreKit 2 direkt mit Apple abgewickelt. ScanFlow verwendet keine externen Zahlungsanbieter oder Tracker.'
-                  : 'Subscriptions and purchases are processed directly by Apple via StoreKit 2. ScanFlow employs zero third-party payment gateways or analytics SDKs.'}
+                  ? 'Abonnements und Käufe werden über Apples StoreKit 2 direkt mit Apple abgewickelt. Zur Offline-Berechtigungsprüfung wird lediglich ein boolescher Status lokal im iOS Keychain zwischengespeichert. ScanFlow verwendet keine externen Zahlungsanbieter oder Tracker.'
+                  : 'Subscriptions and purchases are processed directly by Apple via StoreKit 2. For offline entitlement validation, only a boolean status is cached securely in the iOS Keychain. ScanFlow employs zero third-party payment gateways or analytics SDKs.'}
               </Text>
             </View>
           )}
@@ -179,6 +179,9 @@ export const LegalModal: React.FC<LegalModalProps> = ({ visible, type, onClose }
                 { name: 'react-native-gesture-handler', lic: 'MIT License', copy: 'Copyright (c) Software Mansion' },
                 { name: 'react-native-screens', lic: 'MIT License', copy: 'Copyright (c) Software Mansion' },
                 { name: 'react-native-safe-area-context', lic: 'MIT License', copy: 'Copyright (c) Janic Duplessis' },
+                { name: '@react-native-community/slider', lic: 'MIT License', copy: 'Copyright (c) React Native Community' },
+                { name: '@react-native-segmented-control/segmented-control', lic: 'MIT License', copy: 'Copyright (c) React Native Community' },
+                { name: 'react-native-worklets', lic: 'MIT License', copy: 'Copyright (c) Software Mansion' },
               ].map((item) => (
                 <View
                   key={item.name}

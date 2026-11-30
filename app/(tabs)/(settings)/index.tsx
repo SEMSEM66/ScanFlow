@@ -289,6 +289,11 @@ export default function SettingsScreen() {
   };
 
   const handleSetTimeout = async (timeout: LockTimeoutOption) => {
+    if (appLockEnabled && timeout > lockTimeout) {
+      const c = caps ?? (await authService.getCapabilities());
+      const verified = await verifyOwner(t.security.promptConfirm, c);
+      if (!verified) return;
+    }
     try {
       await authService.setLockTimeout(timeout);
       setLockTimeout(timeout);
@@ -300,6 +305,11 @@ export default function SettingsScreen() {
   };
 
   const handleToggleHidePreview = async (value: boolean) => {
+    if (appLockEnabled && !value) {
+      const c = caps ?? (await authService.getCapabilities());
+      const verified = await verifyOwner(t.security.promptConfirm, c);
+      if (!verified) return;
+    }
     try {
       await authService.setHidePreview(value);
       setHidePreview(value);
@@ -311,6 +321,11 @@ export default function SettingsScreen() {
   };
 
   const handleToggleScreenCapture = async (value: boolean) => {
+    if (appLockEnabled && !value) {
+      const c = caps ?? (await authService.getCapabilities());
+      const verified = await verifyOwner(t.security.promptConfirm, c);
+      if (!verified) return;
+    }
     if (!(await privacyService.setScreenCaptureProtection(value))) {
       Alert.alert(t.common.error, t.security.screenCaptureFailed);
       return;
@@ -415,6 +430,12 @@ export default function SettingsScreen() {
 
   const handleCreateBackup = async () => {
     if (backupBusy) return;
+    if (appLockEnabled) {
+      const c = caps ?? (await authService.getCapabilities());
+      const verified = await verifyOwner(t.security.promptConfirm, c);
+      if (!verified) return;
+      await new Promise((r) => setTimeout(r, 300));
+    }
     try {
       const estimate = await backupService.estimateBackup();
       if (estimate.documentCount === 0) {
@@ -443,7 +464,7 @@ export default function SettingsScreen() {
       await backupService.shareBackup(result.zipUri);
     } catch (err) {
       console.error('[Settings] Backup creation failed:', err);
-      Alert.alert(t.common.error, t.common.error);
+      Alert.alert(t.common.error, t.backup.createFailed);
     } finally {
       setBackupBusy(null);
     }
@@ -451,6 +472,12 @@ export default function SettingsScreen() {
 
   const handleRestoreBackup = async () => {
     if (backupBusy) return;
+    if (appLockEnabled) {
+      const c = caps ?? (await authService.getCapabilities());
+      const verified = await verifyOwner(t.security.promptConfirm, c);
+      if (!verified) return;
+      await new Promise((r) => setTimeout(r, 300));
+    }
     try {
       setBackupBusy(t.common.loading);
       const { manifest } = await backupService.pickAndRestoreBackup((current, total) => {
@@ -516,7 +543,7 @@ export default function SettingsScreen() {
         >
           <View style={styles.proRow}>
             <View style={[styles.iconBox, { backgroundColor: isPro ? colors.primarySubdued : colors.primary }]}>
-              <Icon name="sparkles" size={20} color={isPro ? colors.primary : '#FFFFFF'} />
+              <Icon name="sparkles" size={20} color={isPro ? colors.primary : colors.onPrimary} />
             </View>
             <View style={{ flex: 1, marginLeft: 12 }}>
               <Text style={[typography.headline, { color: colors.textPrimary, fontWeight: '700' }]}>
@@ -532,7 +559,7 @@ export default function SettingsScreen() {
                 style={[styles.proPill, { backgroundColor: colors.primary }]}
                 accessibilityRole="button"
               >
-                <Text style={[typography.caption1, { color: '#FFFFFF', fontWeight: '700' }]}>
+                <Text style={[typography.caption1, { color: colors.onPrimary, fontWeight: '700' }]}>
                   {t.monetization.subscribeNow}
                 </Text>
               </TouchableOpacity>
@@ -556,7 +583,7 @@ export default function SettingsScreen() {
               </TouchableOpacity>
             )}
           </View>
-          {!monetizationService.isStoreKitAvailable && (
+          {__DEV__ && !monetizationService.isStoreKitAvailable && (
             <View style={[styles.toggleRow, styles.divided, { borderTopColor: colors.borderLight, marginTop: 8, paddingTop: 8 }]}>
               <Text style={[typography.caption1, { color: colors.textSecondary, flex: 1 }]}>
                 {t.monetization.devMockToggle}
@@ -770,47 +797,74 @@ export default function SettingsScreen() {
           </View>
         </View>
 
-        {/* Section 2: Appearance */}
+        {/* Section 2: Appearance & Language */}
         <Text style={[typography.subhead, styles.sectionHeader, { color: colors.textSecondary, marginTop: spacing.lg }]}>
-          {t.settings.appearance}
+          {t.settings.appearance} & {t.settings.language}
         </Text>
         <View style={[styles.card, { backgroundColor: colors.card, borderColor: colors.cardBorder }]}>
-          <SegmentedControl values={[t.settings.appearanceSystem, t.settings.appearanceLight, t.settings.appearanceDark]}
-            selectedIndex={(['system', 'light', 'dark'] as const).indexOf(mode)} appearance={isDark ? 'dark' : 'light'} style={styles.nativeSegment}
-            onChange={(event) => { const value = (['system', 'light', 'dark'] as const)[event.nativeEvent.selectedSegmentIndex]; if (value) setMode(value); }} />
+          <Text style={[typography.footnote, { color: colors.textSecondary, marginBottom: 8 }]}>
+            {t.settings.appearance}
+          </Text>
+          <SegmentedControl
+            values={[t.settings.appearanceSystem, t.settings.appearanceLight, t.settings.appearanceDark]}
+            selectedIndex={(['system', 'light', 'dark'] as const).indexOf(mode)}
+            appearance={isDark ? 'dark' : 'light'}
+            style={styles.nativeSegment}
+            onChange={(event) => {
+              const value = (['system', 'light', 'dark'] as const)[event.nativeEvent.selectedSegmentIndex];
+              if (value) setMode(value);
+            }}
+          />
+          <View style={[styles.divided, { borderTopColor: colors.borderLight }]}>
+            <Text style={[typography.footnote, { color: colors.textSecondary, marginBottom: 8 }]}>
+              {t.settings.language}
+            </Text>
+            <SegmentedControl
+              values={['Deutsch (Standard)', 'English']}
+              selectedIndex={language === 'de' ? 0 : 1}
+              appearance={isDark ? 'dark' : 'light'}
+              style={styles.nativeSegment}
+              onChange={(event) => setLanguage(event.nativeEvent.selectedSegmentIndex === 0 ? 'de' : 'en')}
+            />
+          </View>
         </View>
 
-        {/* Section 3: Language */}
+        {/* Section 3: Default PDF Quality & Resolution */}
         <Text style={[typography.subhead, styles.sectionHeader, { color: colors.textSecondary, marginTop: spacing.lg }]}>
-          {t.settings.language}
+          {t.settings.defaultQuality} & {t.settings.defaultResolution}
         </Text>
         <View style={[styles.card, { backgroundColor: colors.card, borderColor: colors.cardBorder }]}>
-          <SegmentedControl values={['Deutsch (Standard)', 'English']} selectedIndex={language === 'de' ? 0 : 1}
-            appearance={isDark ? 'dark' : 'light'} style={styles.nativeSegment}
-            onChange={(event) => setLanguage(event.nativeEvent.selectedSegmentIndex === 0 ? 'de' : 'en')} />
+          <Text style={[typography.footnote, { color: colors.textSecondary, marginBottom: 8 }]}>
+            {t.settings.defaultQuality}
+          </Text>
+          <SegmentedControl
+            values={[t.export.low, t.export.medium, t.export.high]}
+            selectedIndex={(['low', 'medium', 'high'] as ExportQuality[]).indexOf(defaultQuality)}
+            appearance={isDark ? 'dark' : 'light'}
+            style={styles.nativeSegment}
+            onChange={(event) => {
+              const value = (['low', 'medium', 'high'] as ExportQuality[])[event.nativeEvent.selectedSegmentIndex];
+              if (value) void handleSetQuality(value);
+            }}
+          />
+          <View style={[styles.divided, { borderTopColor: colors.borderLight }]}>
+            <Text style={[typography.footnote, { color: colors.textSecondary, marginBottom: 8 }]}>
+              {t.settings.defaultResolution}
+            </Text>
+            <SegmentedControl
+              values={EXPORT_DPI_PRESETS.map((d) => formatString(t.export.dpi, { dpi: d }))}
+              selectedIndex={EXPORT_DPI_PRESETS.indexOf(defaultDpi)}
+              appearance={isDark ? 'dark' : 'light'}
+              style={styles.nativeSegment}
+              onChange={(event) => {
+                const value = EXPORT_DPI_PRESETS[event.nativeEvent.selectedSegmentIndex];
+                if (value) void handleSetDpi(value);
+              }}
+            />
+          </View>
         </View>
 
-        {/* Section 4: Default PDF Quality */}
-        <Text style={[typography.subhead, styles.sectionHeader, { color: colors.textSecondary, marginTop: spacing.lg }]}>
-          {t.settings.defaultQuality}
-        </Text>
-        <View style={[styles.card, { backgroundColor: colors.card, borderColor: colors.cardBorder }]}>
-          <SegmentedControl values={[t.export.low, t.export.medium, t.export.high]}
-            selectedIndex={(['low', 'medium', 'high'] as ExportQuality[]).indexOf(defaultQuality)} appearance={isDark ? 'dark' : 'light'} style={styles.nativeSegment}
-            onChange={(event) => { const value = (['low', 'medium', 'high'] as ExportQuality[])[event.nativeEvent.selectedSegmentIndex]; if (value) void handleSetQuality(value); }} />
-        </View>
-
-        {/* Section 4b: Default export resolution */}
-        <Text style={[typography.subhead, styles.sectionHeader, { color: colors.textSecondary, marginTop: spacing.lg }]}>
-          {t.settings.defaultResolution}
-        </Text>
-        <View style={[styles.card, { backgroundColor: colors.card, borderColor: colors.cardBorder }]}>
-          <SegmentedControl values={EXPORT_DPI_PRESETS.map((d) => formatString(t.export.dpi, { dpi: d }))}
-            selectedIndex={EXPORT_DPI_PRESETS.indexOf(defaultDpi)} appearance={isDark ? 'dark' : 'light'} style={styles.nativeSegment}
-            onChange={(event) => { const value = EXPORT_DPI_PRESETS[event.nativeEvent.selectedSegmentIndex]; if (value) void handleSetDpi(value); }} />
-        </View>
-
-        {/* Section 5: Storage Info */}
+        {/* Section 4: Storage Info */}
         <Text style={[typography.subhead, styles.sectionHeader, { color: colors.textSecondary, marginTop: spacing.lg }]}>
           {t.settings.storage}
         </Text>
@@ -831,7 +885,7 @@ export default function SettingsScreen() {
           </TouchableOpacity>
         </View>
 
-        {/* Section 5b: Smart Naming */}
+        {/* Section 5: Smart Naming */}
         <Text style={[typography.subhead, styles.sectionHeader, { color: colors.textSecondary, marginTop: spacing.lg }]}>
           {t.smartNaming.title}
         </Text>
@@ -858,7 +912,7 @@ export default function SettingsScreen() {
           </View>
 
           {smartNamingEnabled ? (
-            <View style={styles.divided}>
+            <View style={[styles.divided, { borderTopColor: colors.borderLight }]}>
               <Text style={[typography.subhead, { color: colors.textPrimary, fontWeight: '600', marginBottom: 8 }]}>
                 {t.smartNaming.templateLabel}
               </Text>
@@ -986,7 +1040,7 @@ export default function SettingsScreen() {
           <View style={styles.infoRow}>
             <Text style={[typography.body, { color: colors.textPrimary }]}>{t.settings.version}</Text>
             <Text style={[typography.bodyBold, { color: colors.textSecondary }]}>
-              {Constants.expoConfig?.version ?? '1.8.0'}
+              {Constants.expoConfig?.version ?? '2.1.0'}
             </Text>
           </View>
           <View style={[styles.infoRow, { borderTopWidth: hairline, borderTopColor: colors.borderLight, marginTop: 10, paddingTop: 10 }]}>
