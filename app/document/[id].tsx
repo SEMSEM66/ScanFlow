@@ -23,6 +23,7 @@ import {
   ocrService,
   pdfToolkitService,
 } from '../../src/services';
+import { resolveInitialPageIndex } from '../../src/services/PageRenderService';
 import {
   Adjustments,
   Document,
@@ -52,7 +53,8 @@ const thumbKeyOf = (p: DocumentPage) =>
 
 export default function DocumentDetailScreen() {
   const router = useRouter();
-  const { id } = useLocalSearchParams<{ id: string }>();
+  const { id, initialPage } = useLocalSearchParams<{ id: string; initialPage?: string }>();
+  const initialJumpDone = useRef(false);
 
   const { colors, typography, radius } = useTheme();
   const { t, formatString } = useTranslation();
@@ -119,7 +121,11 @@ export default function DocumentDetailScreen() {
       const notice = scanNotices.take(id);
       setDocument(data.document);
       setPages(data.pages);
-      const jumpTo = notice ? data.pages.findIndex((p) => notice.pageIds.includes(p.id)) : -1;
+      let jumpTo = notice ? data.pages.findIndex((p) => notice.pageIds.includes(p.id)) : -1;
+      if (jumpTo < 0 && !initialJumpDone.current && initialPage !== undefined) {
+        initialJumpDone.current = true;
+        jumpTo = resolveInitialPageIndex(initialPage, data.pages.length);
+      }
       if (jumpTo >= 0) setCurrentPageIndex(jumpTo);
       else setCurrentPageIndex((idx) => Math.min(idx, Math.max(0, data.pages.length - 1)));
       if (notice && notice.undetectedPageIds.length > 0) {
@@ -130,7 +136,7 @@ export default function DocumentDetailScreen() {
     } finally {
       if (mounted.current) setLoading(false);
     }
-  }, [id, router, t]);
+  }, [id, initialPage, router, t]);
 
   // Reload whenever the screen gets focus (e.g. back from crop / scan);
   // text recognition handles the pages of the open document first
@@ -168,7 +174,9 @@ export default function DocumentDetailScreen() {
           if (!cancelled && mounted.current) setIsRendering(false);
         }
         try {
+          if (cancelled) return;
           const page = (await documentRepository.getPage(currentPage.id)) ?? currentPage;
+          if (cancelled) return;
           const th = await imagePipeline.renderThumbnails(page, FILTER_ORDER);
           if (!cancelled && mounted.current) setThumbState({ key: thumbKeyOf(page), map: th });
         } catch (err) {
@@ -559,7 +567,7 @@ export default function DocumentDetailScreen() {
             {isRendering || !showUri ? (
               <View style={styles.processingOverlay}>
                 <ActivityIndicator size="large" color={colors.primary} />
-                <Text style={[typography.footnote, { color: colors.textSecondary, marginTop: 8 }]}>
+                <Text style={[typography.footnote, { color: '#FFFFFF', marginTop: 8 }]}>
                   {t.filters.rendering}
                 </Text>
               </View>
@@ -602,15 +610,6 @@ export default function DocumentDetailScreen() {
         )}
 
         <View style={styles.quickActionRow}>
-          <TouchableOpacity
-            activeOpacity={0.7}
-            onPress={() => scanPages()}
-            disabled={scanner.busy}
-            style={[styles.addMoreButton, { opacity: scanner.busy ? 0.5 : 1 }]}
-          >
-            <Icon name="plus.circle.fill" size={20} color={colors.primary} />
-            <Text style={[typography.subhead, styles.addMoreText, { color: colors.primary }]}>{t.scan.addMorePages}</Text>
-          </TouchableOpacity>
           <TouchableOpacity
             activeOpacity={0.7}
             onPress={() => setIsAnnotationModalVisible(true)}
@@ -714,7 +713,7 @@ const styles = StyleSheet.create({
     left: 0,
     right: 0,
     bottom: 0,
-    backgroundColor: 'rgba(255, 255, 255, 0.75)',
+    backgroundColor: 'rgba(0, 0, 0, 0.45)',
     zIndex: 10,
     alignItems: 'center',
     justifyContent: 'center',

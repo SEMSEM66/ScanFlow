@@ -15,7 +15,7 @@ export type Quad = [Point, Point, Point, Point];
 /** Row-major 3x3 matrix. */
 export type Mat3 = [number, number, number, number, number, number, number, number, number];
 
-export type PageFormat = 'auto' | 'a4' | 'letter';
+export type PageFormat = 'auto' | 'a4' | 'letter' | 'a5' | 'a3' | 'legal';
 
 export type Rotation = 0 | 90 | 180 | 270;
 
@@ -60,5 +60,5 @@ export interface PageSize {
   widthPt: number;
   heightPt: number;
   /** Which standard size was used, or null for a custom (detected) aspect ratio. */
-  standard: 'a4' | 'letter' | null;
+  standard: 'a4' | 'letter' | 'a5' | 'a3' | 'legal' | null;
 }
