@@ -409,7 +409,7 @@ export const en: typeof de = {
     urlWarningHomograph: 'Security warning: Suspected phishing via look-alike characters (homograph attack).',
     urlWarningBidi: 'Security warning: Invisible direction override characters (BiDi) detected.',
     urlWarningControlChars: 'Warning: Invalid control characters detected in the address.',
-    urlInfoPureLatinIdn: 'Verified internationalized domain (IDN)',
+    urlInfoPureLatinIdn: 'Internationalized domain (IDN)',
     openUrlSecurityNotice: 'Security notices for this address:',
     targetHost: 'Target Host',
     epcTitle: 'SEPA Credit Transfer (GiroCode)',

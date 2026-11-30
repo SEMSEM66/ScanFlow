@@ -1,4 +1,4 @@
-import React, { useState } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
 import {
   ActivityIndicator,
   Alert,
@@ -75,6 +75,48 @@ export const IdCardScannerModal: React.FC<IdCardScannerModalProps> = ({
   const [purpose, setPurpose] = useState('');
   const [busy, setBusy] = useState(false);
 
+  const frontRef = useRef<CapturedSide | null>(null);
+  const backRef = useRef<CapturedSide | null>(null);
+  const busyRef = useRef(false);
+  const committedRef = useRef(false);
+
+  useEffect(() => {
+    frontRef.current = front;
+  }, [front]);
+
+  useEffect(() => {
+    backRef.current = back;
+  }, [back]);
+
+  useEffect(() => {
+    busyRef.current = busy;
+  }, [busy]);
+
+  useEffect(() => {
+    if (!visible && !committedRef.current && !busyRef.current) {
+      const f = frontRef.current;
+      const b = backRef.current;
+      frontRef.current = null;
+      backRef.current = null;
+      setFront(null);
+      setBack(null);
+      void Promise.all([cleanupSideFiles(f), cleanupSideFiles(b)]);
+    }
+    if (visible) {
+      committedRef.current = false;
+    }
+  }, [visible]);
+
+  useEffect(() => {
+    return () => {
+      if (!committedRef.current) {
+        const f = frontRef.current;
+        const b = backRef.current;
+        void Promise.all([cleanupSideFiles(f), cleanupSideFiles(b)]);
+      }
+    };
+  }, []);
+
   const dateStr = new Date().toLocaleDateString(language === 'de' ? 'de-DE' : 'en-US', {
     day: '2-digit',
     month: '2-digit',
@@ -112,6 +154,8 @@ export const IdCardScannerModal: React.FC<IdCardScannerModalProps> = ({
   const handleCaptureCamera = async (targetSide: 'front' | 'back') => {
     if (busy) return;
     setBusy(true);
+    let scannedPages: string[] | null = null;
+    let cameraTempUri: string | null = null;
     try {
       const access = await documentScanner.ensureCameraAccess();
       if (access !== 'granted') {
@@ -129,16 +173,14 @@ export const IdCardScannerModal: React.FC<IdCardScannerModalProps> = ({
       }
 
       if (documentScanner.isSystemScannerAvailable()) {
-        const scannedPages = await documentScanner.scan();
+        scannedPages = await documentScanner.scan();
         if (!scannedPages || scannedPages.length === 0) return;
         const firstSide = await importSideUri(scannedPages[0], false);
-        await storageService.deleteTempFile(scannedPages[0]);
         if (targetSide === 'front') {
           if (front) void cleanupSideFiles(front);
           setFront(firstSide);
           if (scannedPages.length >= 2 && !back) {
             const secondSide = await importSideUri(scannedPages[1], false);
-            await storageService.deleteTempFile(scannedPages[1]);
             setBack(secondSide);
           }
         } else {
@@ -153,7 +195,8 @@ export const IdCardScannerModal: React.FC<IdCardScannerModalProps> = ({
         quality: 0.95,
       });
       if (shot.canceled || !shot.assets?.[0]?.uri) return;
-      const side = await importSideUri(shot.assets[0].uri, true);
+      cameraTempUri = shot.assets[0].uri;
+      const side = await importSideUri(cameraTempUri, true);
       if (targetSide === 'front') {
         if (front) void cleanupSideFiles(front);
         setFront(side);
@@ -165,6 +208,14 @@ export const IdCardScannerModal: React.FC<IdCardScannerModalProps> = ({
       console.error('[IdCardScannerModal] capture failed:', err);
       Alert.alert(t.common.error, t.scan.captureFailed);
     } finally {
+      if (scannedPages) {
+        for (const p of scannedPages) {
+          await storageService.deleteTempFile(p).catch(() => {});
+        }
+      }
+      if (cameraTempUri) {
+        await storageService.deleteTempFile(cameraTempUri).catch(() => {});
+      }
       setBusy(false);
     }
   };
@@ -172,6 +223,7 @@ export const IdCardScannerModal: React.FC<IdCardScannerModalProps> = ({
   const handlePickPhoto = async (targetSide: 'front' | 'back') => {
     if (busy) return;
     setBusy(true);
+    let photoTempUri: string | null = null;
     try {
       const perm = await ImagePicker.requestMediaLibraryPermissionsAsync();
       if (!perm.granted) {
@@ -184,7 +236,8 @@ export const IdCardScannerModal: React.FC<IdCardScannerModalProps> = ({
         quality: 0.95,
       });
       if (picked.canceled || !picked.assets?.[0]?.uri) return;
-      const side = await importSideUri(picked.assets[0].uri, true);
+      photoTempUri = picked.assets[0].uri;
+      const side = await importSideUri(photoTempUri, true);
       if (targetSide === 'front') {
         if (front) void cleanupSideFiles(front);
         setFront(side);
@@ -196,6 +249,9 @@ export const IdCardScannerModal: React.FC<IdCardScannerModalProps> = ({
       console.error('[IdCardScannerModal] photo pick failed:', err);
       Alert.alert(t.common.error, t.scan.importFailed);
     } finally {
+      if (photoTempUri) {
+        await storageService.deleteTempFile(photoTempUri).catch(() => {});
+      }
       setBusy(false);
     }
   };
@@ -252,6 +308,7 @@ export const IdCardScannerModal: React.FC<IdCardScannerModalProps> = ({
 
       ocrService.kick(400);
 
+      committedRef.current = true;
       // Clean up temporary side images from disk only after successful creation
       await Promise.all([cleanupSideFiles(f), cleanupSideFiles(b)]);
 

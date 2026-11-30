@@ -16,7 +16,7 @@ import { Icon } from './ui/Icon';
 import { Button } from './ui/Button';
 import { capsule, corner, hairline, radius, useTheme } from '../theme';
 import { useTranslation } from '../i18n';
-import { toScannedCode, type ScannedCode, type UrlSecurityWarning } from '../tools/barcode';
+import { stripBidiAndControls, toScannedCode, type ScannedCode, type UrlSecurityWarning } from '../tools/barcode';
 import { formatEuroCents, formatIban } from '../tools/epc';
 import { qrScannerService, type QrHistoryEntry } from '../services/QrScannerService';
 
@@ -100,7 +100,8 @@ export const QrScannerModal: React.FC<QrScannerModalProps> = ({ visible, onClose
   };
 
   const handleOpenUrlSafely = (url: string, warnings: UrlSecurityWarning[] = []) => {
-    let message = formatString(t.qr.openUrlConfirmMessage, { url });
+    const cleanDisplayUrl = stripBidiAndControls(url, false);
+    let message = formatString(t.qr.openUrlConfirmMessage, { url: cleanDisplayUrl });
     if (warnings.length > 0) {
       const details = warnings.map((w) => `• ${getUrlWarningText(w)}`).join('\n');
       message += `\n\n${t.qr.openUrlSecurityNotice}\n${details}`;
@@ -367,9 +368,9 @@ export const QrScannerModal: React.FC<QrScannerModalProps> = ({ visible, onClose
                         </Text>
                       ) : null}
                     </View>
-                    {scanned.content.isPureLatinIdn ? (
+                    {scanned.content.isPureLatinIdn && scanned.content.warnings.length === 0 ? (
                       <View style={[styles.idnChip, { backgroundColor: colors.primarySubdued }]}>
-                        <Icon name="checkmark.seal.fill" size={12} color={colors.primary} />
+                        <Icon name="info.circle" size={12} color={colors.primary} />
                         <Text style={[typography.caption2, { color: colors.primary, fontWeight: '600', marginLeft: 4 }]}>
                           {t.qr.urlInfoPureLatinIdn}
                         </Text>
@@ -393,8 +394,8 @@ export const QrScannerModal: React.FC<QrScannerModalProps> = ({ visible, onClose
                 </View>
               ) : null}
 
-              {/* Payload Level Warnings (BiDi, control characters) */}
-              {scanned.payloadWarnings && scanned.payloadWarnings.length > 0 ? (
+              {/* Payload Level Warnings for non-URL content (BiDi, control characters) */}
+              {scanned.content.kind !== 'url' && scanned.payloadWarnings && scanned.payloadWarnings.length > 0 ? (
                 <View style={[styles.warningBox, { backgroundColor: colors.surfaceSubdued, borderColor: colors.danger }]}>
                   {scanned.payloadWarnings.map((w, idx) => (
                     <View key={w} style={[styles.warningRow, idx > 0 && { marginTop: 6 }]}>
@@ -408,7 +409,7 @@ export const QrScannerModal: React.FC<QrScannerModalProps> = ({ visible, onClose
               ) : null}
 
               {/* Raw Value */}
-              {renderCopyField(t.qr.rawValue, scanned.raw, true)}
+              {renderCopyField(t.qr.rawValue, stripBidiAndControls(scanned.raw, false), true)}
 
               {scanned.content.kind === 'url' ? (
                 <Button

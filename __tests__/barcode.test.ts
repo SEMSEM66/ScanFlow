@@ -176,15 +176,19 @@ describe('barcode classification & security hardening', () => {
     }
   });
 
-  it('detects IP address and integer IP hosts', () => {
+  it('detects IP address and integer IP hosts including shorthand and octal', () => {
     expect(isIpAddressHost('192.168.1.1')).toBe(true);
     expect(isIpAddressHost('127.0.0.1')).toBe(true);
+    expect(isIpAddressHost('127.1')).toBe(true);
+    expect(isIpAddressHost('0177.0.0.1')).toBe(true);
     expect(isIpAddressHost('2130706433')).toBe(true); // 127.0.0.1 integer representation
     expect(isIpAddressHost('0x7f000001')).toBe(true); // 127.0.0.1 hex representation
     expect(isIpAddressHost('[::1]')).toBe(true);
     expect(isIpAddressHost('example.com')).toBe(false);
 
     expect(urlSecurityWarnings('http://192.168.1.1/admin')).toContain('ip_host');
+    expect(urlSecurityWarnings('http://127.1/admin')).toContain('ip_host');
+    expect(urlSecurityWarnings('http://0177.0.0.1/admin')).toContain('ip_host');
     expect(urlSecurityWarnings('http://192.168.1.1/admin')).toContain('insecure_http');
   });
 
@@ -228,6 +232,14 @@ describe('barcode classification & security hardening', () => {
     const bidiUrl = 'https://example.com/\u202Eexe.doc';
     const warnings = urlSecurityWarnings(bidiUrl);
     expect(warnings).toContain('bidi_override');
+
+    const bidiHostUrl = 'https://evil.com\u202E/de.sparkasse';
+    const classifiedBidi = classifyBarcode(bidiHostUrl);
+    expect(classifiedBidi.kind).toBe('url');
+    if (classifiedBidi.kind === 'url') {
+      expect(classifiedBidi.displayHost).toBe('evil.com');
+      expect(classifiedBidi.warnings).toContain('bidi_override');
+    }
 
     const controlUrl = 'https://example.com/test\u0000path';
     const controlWarnings = urlSecurityWarnings(controlUrl);

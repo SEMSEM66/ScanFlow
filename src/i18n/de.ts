@@ -407,7 +407,7 @@ export const de = {
     urlWarningHomograph: 'Sicherheitswarnung: Verdacht auf Phishing durch ähnlich aussehende Schriftzeichen (Homograph-Angriff).',
     urlWarningBidi: 'Sicherheitswarnung: Unsichtbare Richtungssteuerzeichen (BiDi-Override) im Text gefunden.',
     urlWarningControlChars: 'Warnung: Ungültige Steuerzeichen in der Adresse gefunden.',
-    urlInfoPureLatinIdn: 'Verifizierte Umlaut-Domain (IDN)',
+    urlInfoPureLatinIdn: 'Umlaut-Domain (IDN)',
     openUrlSecurityNotice: 'Sicherheitshinweise zu dieser Adresse:',
     targetHost: 'Ziel-Server',
     epcTitle: 'SEPA-Überweisung (GiroCode)',

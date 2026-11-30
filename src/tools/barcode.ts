@@ -123,10 +123,11 @@ export function decodePunycodeLabel(input: string): string {
 }
 
 export function decodeDomain(host: string): string {
-  return host
+  const decoded = host
     .split('.')
     .map((label) => decodePunycodeLabel(label))
     .join('.');
+  return stripBidiAndControls(decoded, false);
 }
 
 export function isPureLatinDomain(decodedHost: string): boolean {
@@ -150,16 +151,14 @@ export function isHomographPhishing(decodedHost: string): boolean {
 export function isIpAddressHost(host: string): boolean {
   if (host.startsWith('[') && host.endsWith(']')) return true;
   if ((host.match(/:/g) || []).length >= 2) return true;
-  const ipv4Match = /^(\d{1,3})\.(\d{1,3})\.(\d{1,3})\.(\d{1,3})$/.exec(host);
-  if (ipv4Match) {
-    const octets = [Number(ipv4Match[1]), Number(ipv4Match[2]), Number(ipv4Match[3]), Number(ipv4Match[4])];
-    if (octets.every((o) => o >= 0 && o <= 255)) return true;
+  const parts = host.split('.');
+  if (parts.length >= 1 && parts.length <= 4) {
+    const allNumeric = parts.every((p) => /^(0x[0-9a-f]+|\d+)$/i.test(p));
+    if (allNumeric) return true;
   }
-  if (/^\d{1,10}$/.test(host)) {
-    const num = Number(host);
-    if (!isNaN(num) && num >= 0 && num <= 4294967295) return true;
+  if (parts.length > 1 && /^\d+$/.test(parts[parts.length - 1])) {
+    return true;
   }
-  if (/^0x[0-9a-f]{1,8}$/i.test(host)) return true;
   return false;
 }
 

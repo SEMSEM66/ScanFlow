@@ -67,7 +67,7 @@ class QrScannerService {
     try {
       await SecureStore.setItemAsync(QR_HISTORY_ENABLED_KEY, enabled ? 'true' : 'false', CONFIG_OPTS);
     } catch (err) {
-      console.warn('[QrScannerService] Failed to set history enabled state:', err);
+      console.warn('[QrScannerService] Failed to set history enabled state:', err instanceof Error ? err.name : 'Error');
     }
     if (!enabled) {
       await this.clearHistory();
@@ -98,7 +98,7 @@ class QrScannerService {
           try {
             await SecureStore.setItemAsync(QR_HISTORY_ITEMS_KEY, json, HISTORY_OPTS);
           } catch (migrateErr) {
-            console.warn('[QrScannerService] Failed to migrate QR history to WHEN_UNLOCKED:', migrateErr);
+            console.warn('[QrScannerService] Failed to migrate QR history to WHEN_UNLOCKED:', migrateErr instanceof Error ? migrateErr.name : 'Error');
           }
         }
       }
@@ -114,7 +114,7 @@ class QrScannerService {
         code: toScannedCode(item.raw, item.type),
       }));
     } catch (err) {
-      console.warn('[QrScannerService] Failed to read QR history:', err);
+      console.warn('[QrScannerService] Failed to read QR history:', err instanceof Error ? err.name : 'Error');
       return [];
     }
   }
@@ -124,7 +124,7 @@ class QrScannerService {
       const enabled = await this.isHistoryEnabled();
       if (!enabled) return;
 
-      const clippedRaw = raw.slice(0, MAX_HISTORY_RAW_CHARS);
+      const clippedRaw = Array.from(raw).slice(0, MAX_HISTORY_RAW_CHARS).join('');
       const existing = await this.getHistory();
       const filtered = existing.filter((e) => e.raw !== clippedRaw);
 
@@ -147,10 +147,18 @@ class QrScannerService {
       while (next.length > 1 && utf8ByteLength(JSON.stringify(next)) > MAX_HISTORY_TOTAL_BYTES) {
         next.pop();
       }
+      if (next.length === 1 && utf8ByteLength(JSON.stringify(next)) > MAX_HISTORY_TOTAL_BYTES) {
+        const single = next[0];
+        let chars = Array.from(single.raw);
+        while (chars.length > 0 && utf8ByteLength(JSON.stringify([{ ...single, raw: chars.join('') }])) > MAX_HISTORY_TOTAL_BYTES) {
+          chars = chars.slice(0, Math.max(0, chars.length - 20));
+        }
+        next[0] = { ...single, raw: chars.join('') };
+      }
 
       await SecureStore.setItemAsync(QR_HISTORY_ITEMS_KEY, JSON.stringify(next), HISTORY_OPTS);
     } catch (err) {
-      console.warn('[QrScannerService] Failed to record scan history:', err);
+      console.warn('[QrScannerService] Failed to record scan history:', err instanceof Error ? err.name : 'Error');
     }
   }
 

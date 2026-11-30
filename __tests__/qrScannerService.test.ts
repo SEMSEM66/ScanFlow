@@ -116,7 +116,19 @@ describe('QrScannerService Keychain & History Caps', () => {
     expect(entry).toBeDefined();
     const parsed = JSON.parse(entry!.value);
     expect(parsed.length).toBeLessThanOrEqual(MAX_HISTORY_ITEMS);
-    expect(parsed[0].raw.length).toBe(MAX_HISTORY_RAW_CHARS);
+    expect(Array.from(parsed[0].raw).length).toBe(MAX_HISTORY_RAW_CHARS);
+  });
+
+  it('slices surrogate pairs safely without producing lone surrogates', async () => {
+    mockStore.set(QR_HISTORY_ENABLED_KEY, { value: 'true' });
+    const emojiPayload = 'a'.repeat(599) + '🔒' + 'b'.repeat(10);
+    await qrScannerService.recordScan(emojiPayload, 'qr');
+
+    const entry = mockStore.get(QR_HISTORY_ITEMS_KEY);
+    expect(entry).toBeDefined();
+    const parsed = JSON.parse(entry!.value);
+    expect(Array.from(parsed[0].raw).length).toBe(MAX_HISTORY_RAW_CHARS);
+    expect(parsed[0].raw.endsWith('🔒')).toBe(true);
   });
 
   it('enforces strict UTF-8 byte budget (<= 6144 bytes)', async () => {
