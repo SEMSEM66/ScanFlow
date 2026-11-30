@@ -106,6 +106,12 @@ describe('pathGuard (SEC-2 / SKEP-6 / SKEP-4)', () => {
       expect(isSafeStoredPath(`${baseDir}../SQLite/scanflow.db`, baseDir)).toBe(false);
       expect(isSafeStoredPath(`${baseDir}%2e%2e/SQLite/scanflow.db`, baseDir)).toBe(false);
     });
+
+    it('fails closed on relative paths or empty documentDirectory (scanflow/x.jpg)', () => {
+      expect(isSafeStoredPath('scanflow/x.jpg', 'scanflow/')).toBe(false);
+      expect(isSafeStoredPath('scanflow/x.jpg')).toBe(false);
+      expect(isSafeStoredPath(`${baseDir}x.jpg`, '')).toBe(false);
+    });
   });
 
   describe('isSafeCachePath', () => {
@@ -116,9 +122,11 @@ describe('pathGuard (SEC-2 / SKEP-6 / SKEP-4)', () => {
       expect(isSafeCachePath(`${cacheDir}scanflow-ocr/temp.jpg`, cacheDir)).toBe(true);
     });
 
-    it('rejects paths escaping cache directory', () => {
+    it('rejects paths escaping cache directory or relative paths', () => {
       expect(isSafeCachePath(`${cacheDir}../Documents/scanflow.db`, cacheDir)).toBe(false);
       expect(isSafeCachePath(`${cacheDir}%2e%2e/Documents/scanflow.db`, cacheDir)).toBe(false);
+      expect(isSafeCachePath('scanflow-export/x.pdf', 'scanflow-export/')).toBe(false);
+      expect(isSafeCachePath(`${cacheDir}x.pdf`, '')).toBe(false);
     });
   });
 

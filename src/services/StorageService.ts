@@ -19,7 +19,9 @@ class StorageService {
   }
 
   /** Temporary backup archive staging directory. */
-  readonly backupTempDir: string = `${FileSystem.cacheDirectory ?? ''}scanflow-backups/`;
+  get backupTempDir(): string {
+    return `${FileSystem.cacheDirectory || ''}scanflow-backups/`;
+  }
 
   /** Writes a temporary file below the cache directory (remove it with deleteTempFile). */
   async writeTempBase64(base64: string, prefix: string, extension: string): Promise<string> {
@@ -82,6 +84,7 @@ class StorageService {
   }
 
   private isPathSafe(path: string): boolean {
+    if (!FileSystem.documentDirectory) return false;
     return isSafeStoredPath(path, this.baseDir);
   }
 

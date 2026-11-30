@@ -87,13 +87,14 @@ describe('Monetization & Entitlements (M5)', () => {
 });
 
 describe('MonetizationService & StoreKit Guard (SEC-5 / PROD-7)', () => {
-  it('loads cached entitlement and preserves it if StoreKit throws, but downgrades on isPro: false', async () => {
+  it('resolves init() immediately without awaiting StoreKit, preserves Pro on throw, and downgrades on isPro: false', async () => {
     const mockStore = new Map<string, string>();
     const mockNative = {
       purchaseProductAsync: jest.fn(),
       checkEntitlementsAsync: jest.fn<() => Promise<{ isPro: boolean }>>(),
     };
 
+    let ServiceClass!: typeof import('../src/services/MonetizationService').MonetizationService;
     jest.isolateModules(() => {
       jest.mock('expo-secure-store', () => ({
         AFTER_FIRST_UNLOCK_THIS_DEVICE_ONLY: 'afterFirstUnlock',
@@ -105,33 +106,124 @@ describe('MonetizationService & StoreKit Guard (SEC-5 / PROD-7)', () => {
       jest.mock('../modules/scanflow-ocr', () => ({
         ScanFlowOcr: mockNative,
       }));
-
       // eslint-disable-next-line @typescript-eslint/no-require-imports
-      const { MonetizationService } = require('../src/services/MonetizationService');
-
-      // 1. Cached Pro = true, StoreKit throws -> stays Pro (Offline guard)
-      mockStore.set('scanflow_pro_entitlement', 'true');
-      mockNative.checkEntitlementsAsync.mockRejectedValueOnce(new Error('Network offline'));
-
-      const service = new MonetizationService();
-      expect(service.isProUnlocked()).toBe(false);
-
-      void service.init().then(async () => {
-        expect(service.isProUnlocked()).toBe(true);
-
-        // Wait for background sync attempt
-        await new Promise((r) => setTimeout(r, 50));
-        // Still true! Offline guard preserved it
-        expect(service.isProUnlocked()).toBe(true);
-      });
-
-      // 2. StoreKit returns { isPro: false } -> downgrades correctly
-      mockNative.checkEntitlementsAsync.mockResolvedValueOnce({ isPro: false });
-      const service2 = new MonetizationService();
-      void service2.init().then(async () => {
-        await new Promise((r) => setTimeout(r, 50));
-        expect(service2.isProUnlocked()).toBe(false);
-      });
+      ServiceClass = require('../src/services/MonetizationService').MonetizationService;
     });
+
+    // 1. init() must resolve even while checkEntitlementsAsync() is still pending (non-blocking)
+    mockStore.set('scanflow_pro_entitlement', 'true');
+    let resolvePending!: (val: { isPro: boolean }) => void;
+    mockNative.checkEntitlementsAsync.mockImplementationOnce(
+      () => new Promise((r) => { resolvePending = r; })
+    );
+
+    const svcPending = new ServiceClass();
+    await svcPending.init(); // Would hang forever on old blocking code!
+    expect(svcPending.isProUnlocked()).toBe(true);
+    resolvePending({ isPro: true });
+    await new Promise((r) => setTimeout(r, 20));
+
+    // 2. Cached Pro = true, StoreKit throws -> stays Pro (Offline guard)
+    mockStore.set('scanflow_pro_entitlement', 'true');
+    mockNative.checkEntitlementsAsync.mockRejectedValueOnce(new Error('Network offline'));
+
+    const svcThrow = new ServiceClass();
+    await svcThrow.init();
+    expect(svcThrow.isProUnlocked()).toBe(true);
+    await new Promise((r) => setTimeout(r, 20));
+    expect(svcThrow.isProUnlocked()).toBe(true);
+
+    // 3. StoreKit returns { isPro: false } -> downgrades correctly
+    mockStore.set('scanflow_pro_entitlement', 'true');
+    mockNative.checkEntitlementsAsync.mockResolvedValueOnce({ isPro: false });
+
+    const svcDowngrade = new ServiceClass();
+    await svcDowngrade.init();
+    await new Promise((r) => setTimeout(r, 20));
+    expect(svcDowngrade.isProUnlocked()).toBe(false);
+  });
+
+  it('strictly guards devMockPro, KEY_DEV_MOCK, and purchase() fallback when __DEV__ is false', async () => {
+    const mockStore = new Map<string, string>();
+    const g = globalThis as unknown as { __DEV__?: boolean };
+    const prevDev = g.__DEV__;
+
+    try {
+      g.__DEV__ = false;
+
+      let ServiceClass!: typeof import('../src/services/MonetizationService').MonetizationService;
+      jest.isolateModules(() => {
+        jest.mock('expo-secure-store', () => ({
+          AFTER_FIRST_UNLOCK_THIS_DEVICE_ONLY: 'afterFirstUnlock',
+          getItemAsync: async (k: string) => mockStore.get(k) ?? null,
+          setItemAsync: async (k: string, v: string) => {
+            mockStore.set(k, v);
+          },
+        }));
+        jest.mock('../modules/scanflow-ocr', () => ({
+          ScanFlowOcr: null,
+        }));
+        // eslint-disable-next-line @typescript-eslint/no-require-imports
+        ServiceClass = require('../src/services/MonetizationService').MonetizationService;
+      });
+
+      // Even if scanflow_dev_pro_mock is 'true' in Keychain, __DEV__ = false must ignore it
+      mockStore.set('scanflow_dev_pro_mock', 'true');
+      const svc = new ServiceClass();
+      await svc.init();
+      expect(svc.isProUnlocked()).toBe(false);
+
+      // setDevMockPro(true) must be a no-op when __DEV__ = false
+      await svc.setDevMockPro(true);
+      expect(svc.isProUnlocked()).toBe(false);
+
+      // purchase() without StoreKit must fail when __DEV__ = false (no free Pro bypass)
+      const purchaseRes = await svc.purchase('com.scanflow.app.pro.yearly');
+      expect(purchaseRes.success).toBe(false);
+      expect(svc.isProUnlocked()).toBe(false);
+    } finally {
+      g.__DEV__ = prevDev;
+    }
+  });
+
+  it('disables devMockPro even in __DEV__ when StoreKit is available', async () => {
+    const mockStore = new Map<string, string>();
+    const g = globalThis as unknown as { __DEV__?: boolean };
+    const prevDev = g.__DEV__;
+
+    try {
+      g.__DEV__ = true;
+      const mockNative = {
+        purchaseProductAsync: jest.fn(),
+        checkEntitlementsAsync: jest.fn(async () => ({ isPro: false })),
+      };
+
+      let ServiceClass!: typeof import('../src/services/MonetizationService').MonetizationService;
+      jest.isolateModules(() => {
+        jest.mock('expo-secure-store', () => ({
+          AFTER_FIRST_UNLOCK_THIS_DEVICE_ONLY: 'afterFirstUnlock',
+          getItemAsync: async (k: string) => mockStore.get(k) ?? null,
+          setItemAsync: async (k: string, v: string) => {
+            mockStore.set(k, v);
+          },
+        }));
+        jest.mock('../modules/scanflow-ocr', () => ({
+          ScanFlowOcr: mockNative,
+        }));
+        // eslint-disable-next-line @typescript-eslint/no-require-imports
+        ServiceClass = require('../src/services/MonetizationService').MonetizationService;
+      });
+
+      mockStore.set('scanflow_dev_pro_mock', 'true');
+      const svc = new ServiceClass();
+      await svc.init();
+      await new Promise((r) => setTimeout(r, 20));
+      expect(svc.isProUnlocked()).toBe(false);
+
+      await svc.setDevMockPro(true);
+      expect(svc.isProUnlocked()).toBe(false);
+    } finally {
+      g.__DEV__ = prevDev;
+    }
   });
 });

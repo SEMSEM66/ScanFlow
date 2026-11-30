@@ -136,20 +136,27 @@ export function isWithinDir(childPath: string, parentDir: string): boolean {
   return true;
 }
 
+function isAbsoluteOrFileUri(p: string): boolean {
+  return p.startsWith('file://') || p.startsWith('/');
+}
+
 /**
  * Checks whether a path lives safely within app storage (Documents/scanflow/).
  * Prevents traversal into Documents/SQLite/scanflow.db or other app sandbox files.
+ * Fails closed on relative paths lacking a root `/` or `file://` scheme.
  */
 export function isSafeStoredPath(uriOrPath: string, baseDir?: string): boolean {
   if (!uriOrPath) return false;
   const clean = stripUriQueryAndFragment(uriOrPath);
+  if (!isAbsoluteOrFileUri(clean)) return false;
   if (hasTraversalOrIllegalEncoding(clean)) return false;
 
-  if (baseDir) {
+  if (baseDir !== undefined) {
+    if (!baseDir || !isAbsoluteOrFileUri(baseDir)) return false;
     if (!isWithinDir(clean, baseDir)) return false;
   }
 
-  // Require canonical prefix containing "Documents/scanflow/" (or "scanflow/")
+  // Require canonical prefix containing "/scanflow/"
   const norm = clean.replace(/\\/g, '/');
   // Disallow access to SQLite database directory even if baseDir was misconfigured
   if (
@@ -160,18 +167,21 @@ export function isSafeStoredPath(uriOrPath: string, baseDir?: string): boolean {
     return false;
   }
 
-  return norm.includes('/scanflow/') || norm.startsWith('scanflow/');
+  return norm.includes('/scanflow/');
 }
 
 /**
  * Checks whether a path lives safely within Caches/ directory.
+ * Fails closed on relative paths lacking a root `/` or `file://` scheme.
  */
 export function isSafeCachePath(uriOrPath: string, cacheDir?: string): boolean {
   if (!uriOrPath) return false;
   const clean = stripUriQueryAndFragment(uriOrPath);
+  if (!isAbsoluteOrFileUri(clean)) return false;
   if (hasTraversalOrIllegalEncoding(clean)) return false;
 
-  if (cacheDir) {
+  if (cacheDir !== undefined) {
+    if (!cacheDir || !isAbsoluteOrFileUri(cacheDir)) return false;
     return isWithinDir(clean, cacheDir);
   }
 

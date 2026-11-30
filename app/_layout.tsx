@@ -25,18 +25,23 @@ function QuickActionsHandler() {
   const router = useRouter();
   const { t } = useTranslation();
   const { isLocked } = useAppLock();
+  const isLockedRef = useRef(isLocked);
+  useEffect(() => {
+    isLockedRef.current = isLocked;
+  }, [isLocked]);
   const handledActionRef = useRef<string | null>(null);
   const bufferedActionRef = useRef<QuickActionItem | null>(null);
+  const initialActionHandledRef = useRef(false);
 
   // Clear buffered quick action if app backgrounds while still locked
   useEffect(() => {
     const sub = AppState.addEventListener('change', (state) => {
-      if (state === 'background' && isLocked) {
+      if (state === 'background' && isLockedRef.current) {
         bufferedActionRef.current = null;
       }
     });
     return () => sub.remove();
-  }, [isLocked]);
+  }, []);
 
   // Execute buffered action 1 animation frame after unlock
   useEffect(() => {
@@ -73,7 +78,7 @@ function QuickActionsHandler() {
       if (handledActionRef.current === key) return;
       handledActionRef.current = key;
 
-      if (isLocked) {
+      if (isLockedRef.current) {
         bufferedActionRef.current = action;
         return;
       }
@@ -85,16 +90,19 @@ function QuickActionsHandler() {
       }
     };
 
-    const initial = quickActionService.getInitial();
-    if (initial) {
-      handleAction(initial);
+    if (!initialActionHandledRef.current) {
+      initialActionHandledRef.current = true;
+      const initial = quickActionService.getInitial();
+      if (initial) {
+        handleAction(initial);
+      }
     }
 
     const sub = quickActionService.addListener(handleAction);
     return () => {
       sub.remove();
     };
-  }, [scan, router, t, isLocked]);
+  }, [scan, router, t]);
 
   return null;
 }
@@ -104,9 +112,14 @@ function RootNavigation() {
   const { t } = useTranslation();
   const router = useRouter();
   const { isLocked } = useAppLock();
+  const isLockedRef = useRef(isLocked);
+  useEffect(() => {
+    isLockedRef.current = isLocked;
+  }, [isLocked]);
   const [isReady, setIsReady] = useState(false);
   const lastHandledUrlRef = useRef<string | null>(null);
   const bufferedUrlRef = useRef<string | null>(null);
+  const initialUrlHandledRef = useRef(false);
 
   useEffect(() => {
     async function initApp() {
@@ -145,7 +158,7 @@ function RootNavigation() {
       if (!url || !isSafeIncomingFileUrl(url)) return;
       if (lastHandledUrlRef.current === url) return;
 
-      if (isLocked) {
+      if (isLockedRef.current) {
         bufferedUrlRef.current = url;
         return;
       }
@@ -169,14 +182,17 @@ function RootNavigation() {
         lastHandledUrlRef.current = null;
       }
     },
-    [isLocked, router, t]
+    [router, t]
   );
 
   // Handle "Open in ScanFlow" incoming file:// URLs (PDFs and images from Files / Share Sheet)
   useEffect(() => {
     if (!isReady) return;
 
-    void Linking.getInitialURL().then(processIncomingUrl);
+    if (!initialUrlHandledRef.current) {
+      initialUrlHandledRef.current = true;
+      void Linking.getInitialURL().then(processIncomingUrl);
+    }
     const sub = Linking.addEventListener('url', (event) => {
       void processIncomingUrl(event.url);
     });
