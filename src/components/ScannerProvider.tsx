@@ -57,6 +57,7 @@ function cameraRoute(target: ScanTarget) {
   const params: Record<string, string> = {};
   if (target.documentId) params.documentId = target.documentId;
   if (target.replacePageId) params.replacePageId = target.replacePageId;
+  if (target.folderId) params.folderId = target.folderId;
   return { pathname: '/scan' as const, params };
 }
 

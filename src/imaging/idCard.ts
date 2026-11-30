@@ -75,11 +75,11 @@ export function formatIdCardWatermark(
     .slice(0, 48);
   const cleanDate = dateStr.trim().slice(0, 20);
   if (!cleanPurpose) {
-    return locale === 'de' ? `KOPIE - ${cleanDate}` : `COPY - ${cleanDate}`;
+    return locale === 'de' ? `KOPIE – ${cleanDate}` : `COPY – ${cleanDate}`;
   }
   return locale === 'de'
-    ? `Kopie - nur fuer ${cleanPurpose}, ${cleanDate}`
-    : `Copy - only for ${cleanPurpose}, ${cleanDate}`;
+    ? `Kopie – nur für ${cleanPurpose}, ${cleanDate}`
+    : `Copy – only for ${cleanPurpose}, ${cleanDate}`;
 }
 
 export interface IdCardSideInput {

@@ -109,13 +109,17 @@ describe('M2 ID-card mode true-scale A4 geometry', () => {
     expect(p.backRect.y).toBeGreaterThan(p.frontRect.y + p.frontRect.height);
   });
 
-  it('formats purpose watermarks in DE and EN', () => {
+  it('formats purpose watermarks in DE and EN preserving valid Latin-1 umlauts (für)', () => {
+    // Regression test: German watermark preserves 'für' and en-dash '–'
     expect(formatIdCardWatermark('Mietvertrag', '06.11.2026', 'de')).toBe(
-      'Kopie - nur fuer Mietvertrag, 06.11.2026'
+      'Kopie – nur für Mietvertrag, 06.11.2026'
+    );
+    expect(formatIdCardWatermark('Behörde', '06.11.2026', 'de')).toBe(
+      'Kopie – nur für Behörde, 06.11.2026'
     );
     expect(formatIdCardWatermark('Rental Agreement', '11/06/2026', 'en')).toBe(
-      'Copy - only for Rental Agreement, 11/06/2026'
+      'Copy – only for Rental Agreement, 11/06/2026'
     );
-    expect(formatIdCardWatermark('', '06.11.2026', 'de')).toBe('KOPIE - 06.11.2026');
+    expect(formatIdCardWatermark('', '06.11.2026', 'de')).toBe('KOPIE – 06.11.2026');
   });
 });
