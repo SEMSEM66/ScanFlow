@@ -376,7 +376,7 @@ export default function ToolsScreen() {
           {t.tools.convertToWordSection}
         </Text>
 
-        <View style={[styles.card, { backgroundColor: colors.card, borderColor: colors.cardBorder }]}>
+        <View style={[styles.card, { backgroundColor: colors.card, borderColor: colors.cardBorder, marginBottom: 40 }]}>
           {/* Feature Header */}
           <View style={styles.featureHeader}>
             <View style={[styles.featureIconBox, { backgroundColor: colors.primarySubdued }]}>
@@ -412,25 +412,25 @@ export default function ToolsScreen() {
           >
             {busyMode === 'pdf' ? (
               <View style={styles.busyRow}>
-                <ActivityIndicator size="small" color="#FFFFFF" />
-                <Text style={[typography.bodyBold, { color: '#FFFFFF', marginLeft: 10 }]}>
+                <ActivityIndicator size="small" color={colors.onPrimary} />
+                <Text style={[typography.bodyBold, { color: colors.onPrimary, marginLeft: 10 }]}>
                   {progressText ?? t.tools.convertingPdf}
                 </Text>
               </View>
             ) : (
               <View style={styles.actionInner}>
                 <View style={styles.actionLeft}>
-                  <Icon name="folder" size={20} color="#FFFFFF" style={{ marginRight: 12 }} />
+                  <Icon name="folder" size={20} color={colors.onPrimary} style={{ marginRight: 12 }} />
                   <View style={{ flex: 1 }}>
-                    <Text style={[typography.bodyBold, { color: '#FFFFFF' }]}>
+                    <Text style={[typography.bodyBold, { color: colors.onPrimary }]}>
                       {t.tools.pickPdfButton}
                     </Text>
-                    <Text style={[typography.caption2, { color: 'rgba(255,255,255,0.82)', marginTop: 2 }]}>
+                    <Text style={[typography.caption2, { color: colors.onPrimary, opacity: 0.85, marginTop: 2 }]}>
                       {t.tools.pickPdfSubtitle}
                     </Text>
                   </View>
                 </View>
-                <Icon name="chevron.right" size={16} color="#FFFFFF" />
+                <Icon name="chevron.right" size={16} color={colors.onPrimary} />
               </View>
             )}
           </TouchableOpacity>
@@ -482,33 +482,6 @@ export default function ToolsScreen() {
             <Text style={[typography.caption2, { color: colors.textSecondary, flex: 1 }]}>
               {t.tools.offlineNote}
             </Text>
-          </View>
-        </View>
-
-        {/* Future tools info card */}
-        <View
-          style={[
-            styles.card,
-            {
-              backgroundColor: colors.card,
-              borderColor: colors.cardBorder,
-              marginTop: spacing.lg,
-              marginBottom: 40,
-            },
-          ]}
-        >
-          <View style={styles.featureHeader}>
-            <View style={[styles.featureIconBox, { backgroundColor: colors.surfaceSubdued }]}>
-              <Icon name="wrench.and.screwdriver" size={20} color={colors.textMuted} />
-            </View>
-            <View style={styles.featureHeaderText}>
-              <Text style={[typography.bodyBold, { color: colors.textPrimary }]}>
-                {t.tools.comingTitle}
-              </Text>
-              <Text style={[typography.caption1, { color: colors.textSecondary, marginTop: 2 }]}>
-                {t.tools.comingText}
-              </Text>
-            </View>
           </View>
         </View>
       </ScrollView>
@@ -606,7 +579,7 @@ export default function ToolsScreen() {
 }
 
 const CARD_RADIUS = radius.lg;
-const CARD_PADDING = 14;
+const CARD_PADDING = 16;
 const NESTED_RADIUS = concentric(CARD_RADIUS, CARD_PADDING);
 const DOC_ROW_RADIUS = radius.md;
 const DOC_ROW_PADDING = 14;

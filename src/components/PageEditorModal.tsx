@@ -112,7 +112,9 @@ export const PageEditorModal: React.FC<PageEditorModalProps> = ({
           <Text numberOfLines={1} style={[typography.headline, styles.headerTitle, { color: colors.textPrimary }]}>
             {selectMode
               ? formatString(t.filters.selectedPagesCount, { count: selectedIds.size })
-              : formatString(t.filters.managePages, { count: pages.length })}
+              : pages.length === 1
+                ? t.filters.managePagesOne
+                : formatString(t.filters.managePages, { count: pages.length })}
           </Text>
           <TouchableOpacity onPress={onClose} style={styles.headerButton} accessibilityRole="button">
             <Text numberOfLines={1} maxFontSizeMultiplier={1.3} style={[typography.bodyBold, { color: colors.primary }]}>{t.common.done}</Text>
