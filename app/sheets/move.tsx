@@ -40,20 +40,39 @@ export default function MoveSheet() {
           return;
         }
         if (!documentId) {
-          Alert.alert(t.common.error, t.common.notFound);
-          router.back();
+          Alert.alert(
+            t.common.error,
+            t.common.notFound,
+            [{ text: t.common.ok, onPress: () => { if (mounted.current) router.back(); } }],
+            { cancelable: false }
+          );
           return;
         }
         const [data, list] = await Promise.all([
           documentRepository.getById(documentId), folderRepository.getAll(),
         ]);
         if (!mounted.current) return;
-        if (!data) { Alert.alert(t.common.error, t.common.notFound); router.back(); return; }
+        if (!data) {
+          Alert.alert(
+            t.common.error,
+            t.common.notFound,
+            [{ text: t.common.ok, onPress: () => { if (mounted.current) router.back(); } }],
+            { cancelable: false }
+          );
+          return;
+        }
         setDocument(data.document);
         setFolders(list);
       } catch (error) {
         console.error('[MoveSheet] load failed:', error);
-        if (mounted.current) { Alert.alert(t.common.error, t.library.moveFailed); router.back(); }
+        if (mounted.current) {
+          Alert.alert(
+            t.common.error,
+            t.library.moveFailed,
+            [{ text: t.common.ok, onPress: () => { if (mounted.current) router.back(); } }],
+            { cancelable: false }
+          );
+        }
       } finally { if (mounted.current) setLoading(false); }
     })();
     return () => { mounted.current = false; };

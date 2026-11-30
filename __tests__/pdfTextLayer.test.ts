@@ -3,7 +3,7 @@ import { describe, expect, it } from '@jest/globals';
 import { PDFArray, PDFDict, PDFDocument, PDFName, PDFRawStream, StandardFonts, decodePDFRawStream, type PDFPage } from 'pdf-lib';
 import { buildPdf } from '../src/imaging/pdf';
 import { A4_PT } from '../src/imaging/pageFormat';
-import { drawTextLayer, encodableText } from '../src/ocr/pdfTextLayer';
+import { drawTextLayer, encodableText, sanitizeWinAnsi } from '../src/ocr/pdfTextLayer';
 import type { OcrLine } from '../src/ocr/types';
 
 /* eslint-disable @typescript-eslint/no-require-imports */
@@ -118,12 +118,28 @@ describe('invisible OCR text layer (searchable PDF)', () => {
     expect(drawTextLayer(page, font, [], W, H)).toBe(0);
   });
 
-  it('maps characters outside WinAnsi to close fallbacks', async () => {
+  it('maps characters outside WinAnsi to close fallbacks and ligatures', async () => {
     const doc = await PDFDocument.create();
     const font = await doc.embedFont(StandardFonts.Helvetica);
     expect(encodableText('Größe € – „ok“', font)).toBe('Größe € – „ok“');
     expect(encodableText('Łódź Kraków', font)).toBe('Lódz Kraków');
-    expect(encodableText('ab✓→', font)).toBe('ab??');
+    expect(encodableText('ab✓→', font)).toBe('abv->');
+    expect(encodableText('ﬀ ﬁ ﬂ ﬃ ﬄ ﬅ ﬆ', font)).toBe('ff fi fl ffi ffl st st');
+  });
+
+  it('normalizes NFD umlauts and maps capital sharp S (regression tests for Mu\\u0308ller & GROẞHANDEL)', async () => {
+    const doc = await PDFDocument.create();
+    const font = await doc.embedFont(StandardFonts.Helvetica);
+    // Regression test: NFD "Mu\u0308ller" had \u0308 stripped/replaced with '?' -> "Mu?ller"
+    expect(encodableText('Mu\u0308ller', font)).toBe('Müller');
+    // Regression test: Capital German sharp S 'ẞ' was replaced with '?' -> "GRO?HANDEL"
+    expect(encodableText('GROẞHANDEL', font)).toBe('GROSSHANDEL');
+  });
+
+  it('sanitizes watermarks for WinAnsi without dropping quotes, euro, dashes, or umlauts', () => {
+    const sanitized = sanitizeWinAnsi('Rechnung März – Ä Ö Ü € „VERTRAULICH“ GROẞHANDEL');
+    expect(sanitized).toBe('Rechnung März – Ä Ö Ü € „VERTRAULICH“ GROSSHANDEL');
+    expect(sanitizeWinAnsi('Mu\u0308ller & Co. ✓')).toBe('Müller & Co. v');
   });
 
   const maybe = pdftotextAvailable() ? it : it.skip;

@@ -23,13 +23,138 @@ import type { OcrBox, OcrLine } from './types';
  */
 
 /** Close ASCII fallbacks for letters outside WinAnsi (pdf-lib standard fonts). */
-const FALLBACK: Record<string, string> = {
+export const FALLBACK: Record<string, string> = {
+  // Latin extensions
   ł: 'l', Ł: 'L', ś: 's', Ś: 'S', ź: 'z', Ź: 'Z', ż: 'z', Ż: 'Z', ć: 'c', Ć: 'C', ń: 'n', Ń: 'N',
   ę: 'e', Ę: 'E', ą: 'a', Ą: 'A', č: 'c', Č: 'C', ř: 'r', Ř: 'R', ě: 'e', Ě: 'E', ů: 'u', Ů: 'U',
   ğ: 'g', Ğ: 'G', ı: 'i', İ: 'I', ş: 's', Ş: 'S', ș: 's', Ș: 'S', ț: 't', Ț: 'T', ő: 'o', Ő: 'O',
   ű: 'u', Ű: 'U', ď: 'd', Ď: 'D', ť: 't', Ť: 'T', ň: 'n', Ň: 'N', ĺ: 'l', Ĺ: 'L', ľ: 'l', Ľ: 'L',
-  '\u2010': '-', '\u2011': '-', '\u2012': '-', '\u2212': '-', '\u00a0': ' ', '\u202f': ' ',
+
+  // Capital sharp S
+  'ẞ': 'SS',
+
+  // Typographic ligatures
+  'ﬀ': 'ff',
+  'ﬁ': 'fi',
+  'ﬂ': 'fl',
+  'ﬃ': 'ffi',
+  'ﬄ': 'ffl',
+  'ﬅ': 'st',
+  'ﬆ': 'st',
+
+  // Unicode spaces
+  '\u00a0': ' ',
+  '\u2000': ' ', '\u2001': ' ', '\u2002': ' ', '\u2003': ' ', '\u2004': ' ',
+  '\u2005': ' ', '\u2006': ' ', '\u2007': ' ', '\u2008': ' ', '\u2009': ' ',
+  '\u200a': ' ', '\u200b': '', '\u202f': ' ', '\u205f': ' ', '\u3000': ' ',
+
+  // Unicode dashes & hyphens
+  '\u2010': '-', '\u2011': '-', '\u2012': '-', '\u2013': '–', '\u2014': '—',
+  '\u2015': '—', '\u2212': '-',
+
+  // Quotes
+  '\u2018': '‘', '\u2019': '’', '\u201a': '‚', '\u201b': '‘',
+  '\u201c': '“', '\u201d': '”', '\u201e': '„', '\u201f': '“',
+
+  // Arrows
+  '→': '->', '←': '<-', '↔': '<->', '⇒': '=>', '⇐': '<=', '⇔': '<=>',
+  '➔': '->', '➜': '->', '➤': '->',
+
+  // Checkmarks & crosses
+  '✓': 'v', '✔': 'v', '✗': 'x', '✘': 'x',
+
+  // Currencies outside direct WinAnsi
+  '₹': 'INR', '₽': 'RUB', '₺': 'TL', '₩': 'KRW', '฿': 'THB', '₿': 'BTC',
+  '₫': 'VND', '₴': 'UAH', '₦': 'NGN',
 };
+
+/** WinAnsi code points in 0x80..0x9F range. */
+export const WIN_ANSI_80_9F_CODEPOINTS = new Set<number>([
+  0x20ac, // € (0x80)
+  0x201a, // ‚ (0x82)
+  0x0192, // ƒ (0x83)
+  0x201e, // „ (0x84)
+  0x2026, // … (0x85)
+  0x2020, // † (0x86)
+  0x2021, // ‡ (0x87)
+  0x02c6, // ˆ (0x88)
+  0x2030, // ‰ (0x89)
+  0x0160, // Š (0x8a)
+  0x2039, // ‹ (0x8b)
+  0x0152, // Œ (0x8c)
+  0x017d, // Ž (0x8e)
+  0x2018, // ‘ (0x91)
+  0x2019, // ’ (0x92)
+  0x201c, // “ (0x93)
+  0x201d, // ” (0x94)
+  0x2022, // • (0x95)
+  0x2013, // – (0x96)
+  0x2014, // — (0x97)
+  0x02dc, // ˜ (0x98)
+  0x2122, // ™ (0x99)
+  0x0161, // š (0x9a)
+  0x203a, // › (0x9b)
+  0x0153, // œ (0x9c)
+  0x017e, // ž (0x9e)
+  0x0178, // Ÿ (0x9f)
+]);
+
+export function isWinAnsi(cp: number): boolean {
+  return (
+    (cp >= 0x20 && cp <= 0x7e) ||
+    (cp >= 0xa0 && cp <= 0xff) ||
+    WIN_ANSI_80_9F_CODEPOINTS.has(cp)
+  );
+}
+
+/**
+ * Shared WinAnsi sanitizer for watermarks and standard PDF fonts:
+ * Preserves all WinAnsi characters (including €, –, „“, etc.), normalizes NFC,
+ * maps 'ẞ' -> 'SS', expands ligatures and applies close base-letter fallbacks.
+ */
+export function sanitizeWinAnsi(text: string): string {
+  const normalized = text.normalize('NFC');
+  let out = '';
+  for (const c of normalized) {
+    if (c === 'ẞ') {
+      out += 'SS';
+      continue;
+    }
+    const cp = c.codePointAt(0) as number;
+    if (isWinAnsi(cp)) {
+      out += c;
+      continue;
+    }
+    const f = FALLBACK[c];
+    if (f !== undefined) {
+      let fOk = true;
+      for (const fc of f) {
+        if (!isWinAnsi(fc.codePointAt(0) as number)) {
+          fOk = false;
+          break;
+        }
+      }
+      if (fOk) {
+        out += f;
+        continue;
+      }
+    }
+    const base = c.normalize('NFD').replace(/[\u0300-\u036f]/g, '');
+    if (base.length > 0) {
+      let baseOk = true;
+      for (const bc of base) {
+        if (!isWinAnsi(bc.codePointAt(0) as number)) {
+          baseOk = false;
+          break;
+        }
+      }
+      if (baseOk) {
+        out += base;
+      }
+    }
+  }
+  return out;
+}
 
 const charsets = new WeakMap<PDFFont, Set<number>>();
 function charsetOf(font: PDFFont): Set<number> {
@@ -44,13 +169,27 @@ function charsetOf(font: PDFFont): Set<number> {
 /** Text restricted to characters the font can encode (fallback letter or '?'). */
 export function encodableText(text: string, font: PDFFont): string {
   const set = charsetOf(font);
+  const normalized = text.normalize('NFC');
   let out = '';
-  for (const c of text) {
+  for (const c of normalized) {
+    if (c === 'ẞ') {
+      out += 'SS';
+      continue;
+    }
     const cp = c.codePointAt(0) as number;
     if (set.has(cp)) out += c;
     else {
       const f = FALLBACK[c];
-      out += f !== undefined && Array.from(f).every((x) => set.has(x.codePointAt(0) as number)) ? f : '?';
+      if (f !== undefined && Array.from(f).every((x) => set.has(x.codePointAt(0) as number))) {
+        out += f;
+        continue;
+      }
+      const base = c.normalize('NFD').replace(/[\u0300-\u036f]/g, '');
+      if (base.length > 0 && Array.from(base).every((x) => set.has(x.codePointAt(0) as number))) {
+        out += base;
+      } else {
+        out += '?';
+      }
     }
   }
   return out;

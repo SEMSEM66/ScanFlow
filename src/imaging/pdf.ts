@@ -106,6 +106,30 @@ function drawWatermark(
 /** JPEG quality (0–100) per export quality preset. */
 export const JPEG_QUALITY = { low: 55, medium: 75, high: 90 } as const;
 
+/** Mail-size limit presets. */
+export type MailSizePreset = 'none' | '2mb' | '5mb' | '10mb';
+
+export const MAIL_SIZE_LIMITS: Record<Exclude<MailSizePreset, 'none'>, number> = {
+  '2mb': 2 * 1024 * 1024,
+  '5mb': 5 * 1024 * 1024,
+  '10mb': 10 * 1024 * 1024,
+};
+
+/**
+ * Filter size multipliers for size estimation: B&W documents compress
+ * significantly smaller than full-color photos.
+ */
+export function filterSizeMultiplier(filter?: string): number {
+  switch (filter) {
+    case 'blackAndWhite':
+      return 0.38;
+    case 'grayscale':
+      return 0.65;
+    default:
+      return 1.0;
+  }
+}
+
 /**
  * Approximate size in KB of one dense text page (A4, Auto filter) per DPI and
  * quality. 150 dpi measured with the Skia JPEG encoder on the synthetic invoice
@@ -118,7 +142,150 @@ export const ESTIMATED_PAGE_KB: Record<number, Record<'low' | 'medium' | 'high',
   300: { low: 850, medium: 1100, high: 1640 },
 };
 
-export function estimatePdfKb(pageCount: number, dpi: number, quality: 'low' | 'medium' | 'high'): number {
+/**
+ * Filter-aware PDF size estimation in KB.
+ */
+export function estimatePdfKb(
+  pageCount: number,
+  dpi: number,
+  quality: 'low' | 'medium' | 'high',
+  pageFilters?: (string | undefined)[]
+): number {
   const row = ESTIMATED_PAGE_KB[dpi] ?? ESTIMATED_PAGE_KB[200];
-  return pageCount * row[quality] + 2;
+  const basePageKb = row[quality];
+  if (!pageFilters || pageFilters.length === 0) {
+    return Math.round(pageCount * basePageKb + 2);
+  }
+  let total = 0;
+  const count = Math.min(pageCount, pageFilters.length);
+  for (let i = 0; i < count; i++) {
+    total += basePageKb * filterSizeMultiplier(pageFilters[i]);
+  }
+  // If more pages than provided filter entries, assume default for remainder
+  if (pageCount > count) {
+    total += (pageCount - count) * basePageKb;
+  }
+  return Math.max(1, Math.round(total + 2));
+}
+
+/**
+ * Parses a 1-based page range string (e.g. "1-3, 5", "2", "1, 3-4")
+ * into 0-based page indices, clamped to [0, pageCount - 1], deduplicated,
+ * and sorted in ascending order.
+ *
+ * Clamps bounds against pageCount before allocating/looping to prevent DoS (e.g. "1-999999").
+ * Returns null if the spec is invalid or produces no valid pages within the document.
+ */
+export function parsePageRange(spec: string, pageCount: number): number[] | null {
+  if (pageCount <= 0) return null;
+  const trimmed = spec.trim();
+  if (!trimmed) return null;
+
+  const parts = trimmed.split(',');
+  const indices = new Set<number>();
+
+  for (const rawPart of parts) {
+    const part = rawPart.trim();
+    if (!part) return null;
+
+    if (/^\d+$/.test(part)) {
+      const pageNum = parseInt(part, 10);
+      if (pageNum >= 1 && pageNum <= pageCount) {
+        indices.add(pageNum - 1);
+      }
+    } else {
+      const rangeMatch = part.match(/^(\d+)\s*-\s*(\d+)$/);
+      if (!rangeMatch) return null;
+
+      const start = parseInt(rangeMatch[1], 10);
+      const end = parseInt(rangeMatch[2], 10);
+      if (start > end || start < 1) return null;
+
+      // Clamped against pageCount before looping (DoS protection)
+      const clampedStart = Math.max(1, start);
+      const clampedEnd = Math.min(pageCount, end);
+
+      for (let p = clampedStart; p <= clampedEnd; p++) {
+        indices.add(p - 1);
+      }
+    }
+  }
+
+  if (indices.size === 0) return null;
+  return Array.from(indices).sort((a, b) => a - b);
+}
+
+export interface PlanMailBudgetOptions {
+  hasTextLayer?: boolean;
+  hasPassword?: boolean;
+}
+
+export interface MailBudgetPlan {
+  maxBytes: number;
+  pageCount: number;
+  pdfOverheadBytes: number;
+  textLayerOverheadBytes: number;
+  encryptionOverheadBytes: number;
+  safetyMarginBytes: number;
+  imageBudgetBytes: number;
+  targetBytesPerPage: number;
+  plannedDpi: number;
+  plannedQuality: number; // 0..100
+}
+
+/**
+ * Plans a mail-size budget reserving overhead for PDF structure, invisible OCR text
+ * layer (~25 KB/page), and optional PDFKit encryption (~6%).
+ */
+export function planMailBudget(
+  pageCount: number,
+  maxBytes: number,
+  opts?: PlanMailBudgetOptions
+): MailBudgetPlan {
+  const count = Math.max(1, pageCount);
+  const pdfOverheadBytes = 16 * 1024; // ~16 KB structure overhead
+  const textLayerOverheadBytes = opts?.hasTextLayer ? count * 25 * 1024 : 0; // ~25 KB/page
+  const encryptionOverheadBytes = opts?.hasPassword ? Math.round(maxBytes * 0.06) : 0; // ~6%
+  const totalOverhead = pdfOverheadBytes + textLayerOverheadBytes + encryptionOverheadBytes;
+
+  // 5% safety margin on the overall budget
+  const usableBudget = Math.max(0, maxBytes * 0.95 - totalOverhead);
+  const targetBytesPerPage = Math.floor(usableBudget / count);
+
+  // Determine initial planned DPI and quality based on per-page budget
+  let plannedDpi = 200;
+  let plannedQuality = 75;
+
+  if (targetBytesPerPage >= 500 * 1024) {
+    plannedDpi = 200;
+    plannedQuality = 80;
+  } else if (targetBytesPerPage >= 350 * 1024) {
+    plannedDpi = 200;
+    plannedQuality = 70;
+  } else if (targetBytesPerPage >= 220 * 1024) {
+    plannedDpi = 150;
+    plannedQuality = 70;
+  } else if (targetBytesPerPage >= 140 * 1024) {
+    plannedDpi = 150;
+    plannedQuality = 55;
+  } else if (targetBytesPerPage >= 90 * 1024) {
+    plannedDpi = 100;
+    plannedQuality = 50;
+  } else {
+    plannedDpi = 72;
+    plannedQuality = 38;
+  }
+
+  return {
+    maxBytes,
+    pageCount: count,
+    pdfOverheadBytes,
+    textLayerOverheadBytes,
+    encryptionOverheadBytes,
+    safetyMarginBytes: Math.round(maxBytes * 0.05),
+    imageBudgetBytes: usableBudget,
+    targetBytesPerPage,
+    plannedDpi,
+    plannedQuality,
+  };
 }
