@@ -1,4 +1,6 @@
 import * as FileSystem from 'expo-file-system/legacy';
+import { isSafeCachePath, isSafeStoredPath } from '../security/pathGuard';
+import { safeWarn } from '../utils/safeLog';
 
 /** Sub-directories below scanflow/ (originals stay in the root for v1 compatibility). */
 export type StorageArea = 'proxies' | 'renders';
@@ -14,6 +16,11 @@ class StorageService {
   /** Temporary page images for text recognition – deleted right after use. */
   get ocrTempDir(): string {
     return `${FileSystem.cacheDirectory || ''}scanflow-ocr/`;
+  }
+
+  /** Temporary backup archive staging directory. */
+  get backupTempDir(): string {
+    return `${FileSystem.cacheDirectory || ''}scanflow-backups/`;
   }
 
   /** Writes a temporary file below the cache directory (remove it with deleteTempFile). */
@@ -77,11 +84,8 @@ class StorageService {
   }
 
   private isPathSafe(path: string): boolean {
-    // Prevent directory traversal attacks
-    if (path.includes('..') || path.includes('/../') || path.includes('\\..\\')) {
-      return false;
-    }
-    return path.startsWith(this.baseDir) || path.startsWith(FileSystem.documentDirectory || '');
+    if (!FileSystem.documentDirectory) return false;
+    return isSafeStoredPath(path, this.baseDir);
   }
 
   async initStorageDirectory(): Promise<string> {
@@ -94,7 +98,7 @@ class StorageService {
 
   /** True if the file lives inside app storage (scanflow/). */
   isStored(uri: string): boolean {
-    return uri.startsWith(this.baseDir) && !uri.includes('..');
+    return this.isPathSafe(uri);
   }
 
   /** Copies a file into app storage. */
@@ -122,7 +126,7 @@ class StorageService {
   async deleteFile(fileUri: string): Promise<void> {
     try {
       if (!this.isPathSafe(fileUri)) {
-        console.warn(`[StorageService] Blocked unauthorized path deletion: ${fileUri}`);
+        safeWarn('[StorageService] Blocked unauthorized path deletion:', fileUri);
         return;
       }
       const info = await FileSystem.getInfoAsync(fileUri);
@@ -130,7 +134,7 @@ class StorageService {
         await FileSystem.deleteAsync(fileUri, { idempotent: true });
       }
     } catch (err) {
-      console.warn(`[StorageService] Failed to delete file: ${fileUri}`, err);
+      safeWarn('[StorageService] Failed to delete file:', err);
     }
   }
 
@@ -141,11 +145,11 @@ class StorageService {
    */
   async deleteTempFile(fileUri: string): Promise<void> {
     const cacheDir = FileSystem.cacheDirectory;
-    if (!cacheDir || !fileUri.startsWith(cacheDir) || fileUri.includes('..')) return;
+    if (!cacheDir || !isSafeCachePath(fileUri, cacheDir)) return;
     try {
       await FileSystem.deleteAsync(fileUri, { idempotent: true });
     } catch (err) {
-      console.warn(`[StorageService] Failed to delete temporary file: ${fileUri}`, err);
+      safeWarn('[StorageService] Failed to delete temporary file:', err);
     }
   }
 
@@ -171,9 +175,9 @@ class StorageService {
     return total;
   }
 
-  /** Removes temporary export files (PDF/JPG) and leftover OCR page images. */
+  /** Removes temporary export files (PDF/JPG), leftover OCR page images, and backup staging archives. */
   async clearCaches(): Promise<void> {
-    for (const dir of [this.exportDir, this.ocrTempDir]) {
+    for (const dir of [this.exportDir, this.ocrTempDir, this.backupTempDir]) {
       try {
         await FileSystem.deleteAsync(dir, { idempotent: true });
       } catch {
@@ -201,7 +205,7 @@ class StorageService {
         await this.initStorageDirectory();
       }
     } catch (err) {
-      console.warn('[StorageService] Failed to clear storage', err);
+      safeWarn('[StorageService] Failed to clear storage:', err);
     }
   }
 }

@@ -21,6 +21,7 @@ import {
 } from '../security/lockout';
 import type { LockTimeoutSec } from '../security/lockPolicy';
 import { fromHex } from '../security/sha256';
+import { safeWarn } from '../utils/safeLog';
 
 const APP_LOCK_KEY = 'scanflow_app_lock_enabled';
 const DEFAULT_QUALITY_KEY = 'scanflow_default_quality';
@@ -113,7 +114,7 @@ function randomBytes(n: number): Uint8Array {
     const bytes = fromHex(hex.slice(0, n * 2));
     if (bytes) return bytes;
   } catch (err) {
-    console.warn('[AuthService] Native UUID unavailable, using Math.random for the PIN salt', err);
+    safeWarn('[AuthService] Native UUID unavailable, using Math.random for the PIN salt', err);
   }
   for (let i = 0; i < n; i++) out[i] = Math.floor(Math.random() * 256);
   return out;
@@ -168,21 +169,63 @@ class AuthService {
   }
 
   /**
-   * One-time move of the security entries to "this device only" Keychain
-   * classes (≤ v1.3.0 used the default class). Best effort.
+   * Move security entries to "this device only" Keychain classes.
+   * v3: migrates HIDE_PREVIEW_KEY (CONFIG_OPTS) and PIN_ATTEMPTS_KEY (SECRET_OPTS)
+   * using read-without-opts -> delete -> set-with-opts.
    */
   async migrateKeychain(): Promise<void> {
     try {
-      if ((await SecureStore.getItemAsync(KEYCHAIN_VERSION_KEY)) === '2') return;
-      for (const key of [APP_LOCK_KEY, LOCK_TIMEOUT_KEY, SCREEN_CAPTURE_KEY]) {
-        const value = await SecureStore.getItemAsync(key);
-        if (value !== null) await SecureStore.setItemAsync(key, value, CONFIG_OPTS);
+      const version = await SecureStore.getItemAsync(KEYCHAIN_VERSION_KEY);
+      if (version === '3') return;
+
+      // Migrate older keys if migrating from v1 (version null/empty)
+      if (version !== '2') {
+        for (const key of [APP_LOCK_KEY, LOCK_TIMEOUT_KEY, SCREEN_CAPTURE_KEY]) {
+          const value = await SecureStore.getItemAsync(key);
+          if (value !== null) {
+            try {
+              await SecureStore.deleteItemAsync(key);
+            } catch {
+              // ignore
+            }
+            await SecureStore.setItemAsync(key, value, CONFIG_OPTS);
+          }
+        }
+        const pin = await SecureStore.getItemAsync(PIN_CODE_KEY);
+        if (pin !== null) {
+          try {
+            await SecureStore.deleteItemAsync(PIN_CODE_KEY);
+          } catch {
+            // ignore
+          }
+          await SecureStore.setItemAsync(PIN_CODE_KEY, pin, SECRET_OPTS);
+        }
       }
-      const pin = await SecureStore.getItemAsync(PIN_CODE_KEY);
-      if (pin !== null) await SecureStore.setItemAsync(PIN_CODE_KEY, pin, SECRET_OPTS);
-      await SecureStore.setItemAsync(KEYCHAIN_VERSION_KEY, '2', CONFIG_OPTS);
+
+      // v3 migration: HIDE_PREVIEW_KEY (CONFIG_OPTS) and PIN_ATTEMPTS_KEY (SECRET_OPTS)
+      const preview = await SecureStore.getItemAsync(HIDE_PREVIEW_KEY);
+      if (preview !== null) {
+        try {
+          await SecureStore.deleteItemAsync(HIDE_PREVIEW_KEY);
+        } catch {
+          // ignore
+        }
+        await SecureStore.setItemAsync(HIDE_PREVIEW_KEY, preview, CONFIG_OPTS);
+      }
+
+      const attempts = await SecureStore.getItemAsync(PIN_ATTEMPTS_KEY);
+      if (attempts !== null) {
+        try {
+          await SecureStore.deleteItemAsync(PIN_ATTEMPTS_KEY);
+        } catch {
+          // ignore
+        }
+        await SecureStore.setItemAsync(PIN_ATTEMPTS_KEY, attempts, SECRET_OPTS);
+      }
+
+      await SecureStore.setItemAsync(KEYCHAIN_VERSION_KEY, '3', CONFIG_OPTS);
     } catch (err) {
-      console.warn('[AuthService] Keychain migration skipped:', err);
+      safeWarn('[AuthService] Keychain migration skipped:', err);
     }
   }
 
@@ -195,7 +238,7 @@ class AuthService {
       level = await LocalAuthentication.getEnrolledLevelAsync();
       types = await LocalAuthentication.supportedAuthenticationTypesAsync();
     } catch (err) {
-      console.warn('[AuthService] Could not query device authentication:', err);
+      safeWarn('[AuthService] Could not query device authentication:', err);
     }
     const biometricEnrolled = level >= LocalAuthentication.SecurityLevel.BIOMETRIC_WEAK;
     const biometry = !biometricEnrolled
@@ -242,7 +285,7 @@ class AuthService {
       if (error === 'passcode_not_set' || error === 'not_available' || error === 'not_enrolled') return 'unavailable';
       return 'cancelled';
     } catch (err) {
-      console.warn('[AuthService] Authentication error:', err);
+      safeWarn('[AuthService] Authentication error:', err);
       return hasPin ? 'use-pin' : 'cancelled';
     }
   }
@@ -261,7 +304,7 @@ class AuthService {
       if (result.success) await this.resetPinAttempts();
       return result.success;
     } catch (err) {
-      console.warn('[AuthService] Biometric authentication error:', err);
+      safeWarn('[AuthService] Biometric authentication error:', err);
       return false;
     }
   }
@@ -276,7 +319,7 @@ class AuthService {
     try {
       return parsePinRecord(await SecureStore.getItemAsync(PIN_CODE_KEY))?.length ?? null;
     } catch (err) {
-      console.warn('[AuthService] Could not read the PIN record:', err);
+      safeWarn('[AuthService] Could not read the PIN record:', err);
       return null;
     }
   }
@@ -312,7 +355,7 @@ class AuthService {
             try {
               await SecureStore.setItemAsync(PIN_CODE_KEY, createPinRecord(pin, randomBytes(PIN_SALT_BYTES)), SECRET_OPTS);
             } catch (err) {
-              console.warn('[AuthService] PIN upgrade failed (old record kept):', err);
+              safeWarn('[AuthService] PIN upgrade failed (old record kept):', err);
             }
           }
           return { status: 'ok' };
@@ -323,7 +366,7 @@ class AuthService {
         await this.writeLockout(next);
         return { status: 'wrong', attemptsLeft: attemptsBeforeLockout(next), lockedForMs: remainingLockoutMs(next, now) };
       } catch (err) {
-        console.warn('[AuthService] PIN check failed:', err);
+        safeWarn('[AuthService] PIN check failed:', err);
         return { status: 'error' };
       }
     });
@@ -358,7 +401,7 @@ class AuthService {
     try {
       await this.writeLockout(EMPTY_LOCKOUT);
     } catch (err) {
-      console.warn('[AuthService] Could not reset the PIN attempts:', err);
+      safeWarn('[AuthService] Could not reset the PIN attempts:', err);
     }
   }
 
@@ -366,7 +409,7 @@ class AuthService {
 
   async getDefaultQuality(): Promise<'low' | 'medium' | 'high'> {
     try {
-      const val = await SecureStore.getItemAsync(DEFAULT_QUALITY_KEY);
+      const val = await SecureStore.getItemAsync(DEFAULT_QUALITY_KEY, CONFIG_OPTS);
       if (val === 'low' || val === 'medium' || val === 'high') {
         return val;
       }
@@ -378,16 +421,16 @@ class AuthService {
 
   async setDefaultQuality(quality: 'low' | 'medium' | 'high'): Promise<void> {
     try {
-      await SecureStore.setItemAsync(DEFAULT_QUALITY_KEY, quality);
+      await SecureStore.setItemAsync(DEFAULT_QUALITY_KEY, quality, CONFIG_OPTS);
     } catch (err) {
-      console.warn('[AuthService] Error saving default quality:', err);
+      safeWarn('[AuthService] Error saving default quality:', err);
     }
   }
 
   // Export resolution preference (150 / 200 / 300 dpi)
   async getDefaultDpi(): Promise<150 | 200 | 300> {
     try {
-      const val = Number(await SecureStore.getItemAsync(DEFAULT_DPI_KEY));
+      const val = Number(await SecureStore.getItemAsync(DEFAULT_DPI_KEY, CONFIG_OPTS));
       return val === 150 || val === 300 ? val : 200;
     } catch {
       return 200;
@@ -396,16 +439,16 @@ class AuthService {
 
   async setDefaultDpi(dpi: 150 | 200 | 300): Promise<void> {
     try {
-      await SecureStore.setItemAsync(DEFAULT_DPI_KEY, String(dpi));
+      await SecureStore.setItemAsync(DEFAULT_DPI_KEY, String(dpi), CONFIG_OPTS);
     } catch (err) {
-      console.warn('[AuthService] Error saving default dpi:', err);
+      safeWarn('[AuthService] Error saving default dpi:', err);
     }
   }
 
   // Scanner preference (default: iOS document scanner)
   async getScannerMode(): Promise<ScannerMode> {
     try {
-      const val = await SecureStore.getItemAsync(SCANNER_MODE_KEY);
+      const val = await SecureStore.getItemAsync(SCANNER_MODE_KEY, CONFIG_OPTS);
       return val === 'camera' ? 'camera' : 'system';
     } catch {
       return 'system';
@@ -414,9 +457,9 @@ class AuthService {
 
   async setScannerMode(mode: ScannerMode): Promise<void> {
     try {
-      await SecureStore.setItemAsync(SCANNER_MODE_KEY, mode);
+      await SecureStore.setItemAsync(SCANNER_MODE_KEY, mode, CONFIG_OPTS);
     } catch (err) {
-      console.warn('[AuthService] Error saving scanner mode:', err);
+      safeWarn('[AuthService] Error saving scanner mode:', err);
     }
   }
 }

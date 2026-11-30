@@ -120,21 +120,54 @@ describe('security settings', () => {
     expect(stored(PIN_KEY)?.options?.keychainAccessible).toBe('whenUnlockedThisDeviceOnly');
   });
 
-  it('moves the entries of ≤ 1.3.0 to the new Keychain classes once', async () => {
+  it('moves the entries of ≤ 1.3.0 to the new Keychain classes once (v3 migration)', async () => {
     const oldPin = legacyPinHash('2580');
     mockKeychain.set('scanflow_app_lock_enabled', { value: 'true' });
     mockKeychain.set('scanflow_lock_timeout_sec', { value: '60' });
     mockKeychain.set('scanflow_prevent_screen_capture', { value: 'true' });
+    mockKeychain.set('scanflow_hide_app_preview', { value: 'true' });
+    mockKeychain.set(ATTEMPTS_KEY, { value: '{"failures":1,"lockedUntil":0}' });
     mockKeychain.set(PIN_KEY, { value: oldPin });
     await authService.migrateKeychain();
     expect(stored('scanflow_app_lock_enabled')).toEqual({ value: 'true', options: { keychainAccessible: 'afterFirstUnlockThisDeviceOnly' } });
     expect(stored('scanflow_lock_timeout_sec')).toEqual({ value: '60', options: { keychainAccessible: 'afterFirstUnlockThisDeviceOnly' } });
     expect(stored('scanflow_prevent_screen_capture')?.options?.keychainAccessible).toBe('afterFirstUnlockThisDeviceOnly');
+    expect(stored('scanflow_hide_app_preview')?.options?.keychainAccessible).toBe('afterFirstUnlockThisDeviceOnly');
+    expect(stored(ATTEMPTS_KEY)?.options?.keychainAccessible).toBe('whenUnlockedThisDeviceOnly');
     expect(stored(PIN_KEY)).toEqual({ value: oldPin, options: { keychainAccessible: 'whenUnlockedThisDeviceOnly' } });
-    expect(stored('scanflow_keychain_version')?.value).toBe('2');
+    expect(stored('scanflow_keychain_version')?.value).toBe('3');
     const writes = mockKeychainState.writes;
     await authService.migrateKeychain();
     expect(mockKeychainState.writes).toBe(writes);
+  });
+
+  it('migrates v2 to v3 for hide_preview and pin_attempts', async () => {
+    mockKeychain.set('scanflow_keychain_version', { value: '2' });
+    mockKeychain.set('scanflow_hide_app_preview', { value: 'false' }); // un-scoped
+    mockKeychain.set(ATTEMPTS_KEY, { value: '{"failures":2,"lockedUntil":0}' }); // un-scoped
+
+    await authService.migrateKeychain();
+
+    expect(stored('scanflow_hide_app_preview')).toEqual({
+      value: 'false',
+      options: { keychainAccessible: 'afterFirstUnlockThisDeviceOnly' },
+    });
+    expect(stored(ATTEMPTS_KEY)).toEqual({
+      value: '{"failures":2,"lockedUntil":0}',
+      options: { keychainAccessible: 'whenUnlockedThisDeviceOnly' },
+    });
+    expect(stored('scanflow_keychain_version')?.value).toBe('3');
+  });
+
+  it('passes CONFIG_OPTS on all preference setters', async () => {
+    await authService.setDefaultQuality('high');
+    expect(stored('scanflow_default_quality')?.options?.keychainAccessible).toBe('afterFirstUnlockThisDeviceOnly');
+
+    await authService.setDefaultDpi(300);
+    expect(stored('scanflow_default_dpi')?.options?.keychainAccessible).toBe('afterFirstUnlockThisDeviceOnly');
+
+    await authService.setScannerMode('camera');
+    expect(stored('scanflow_scanner_mode')?.options?.keychainAccessible).toBe('afterFirstUnlockThisDeviceOnly');
   });
 });
 

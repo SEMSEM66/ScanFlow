@@ -1,6 +1,7 @@
 import * as SecureStore from 'expo-secure-store';
 import { ScanFlowOcr, type NativeStoreProduct } from '../../modules/scanflow-ocr';
 import { PRO_PRODUCT_IDS, type ProProductId } from '../entitlements';
+import { safeError, safeWarn } from '../utils/safeLog';
 
 export { PRO_PRODUCT_IDS, type ProProductId };
 
@@ -42,22 +43,36 @@ export class MonetizationService {
   async init(): Promise<void> {
     if (this.initialized) return;
     try {
-      // 1. Read offline cached entitlement
+      // 1. Read offline cached entitlement immediately
       const cached = await SecureStore.getItemAsync(KEY_CACHED_PRO, SECURE_STORE_OPTS);
-      const devMock = await SecureStore.getItemAsync(KEY_DEV_MOCK, SECURE_STORE_OPTS);
-      if (devMock === 'true') {
-        this.isPro = true;
+      const isDevMockAllowed = typeof __DEV__ !== 'undefined' && __DEV__ && !this.isStoreKitAvailable;
+      if (isDevMockAllowed) {
+        const devMock = await SecureStore.getItemAsync(KEY_DEV_MOCK, SECURE_STORE_OPTS);
+        if (devMock === 'true') {
+          this.isPro = true;
+        } else if (cached === 'true') {
+          this.isPro = true;
+        }
       } else if (cached === 'true') {
         this.isPro = true;
       }
 
-      // 2. Query StoreKit 2 if available
+      // 2. Query StoreKit 2 in background without blocking cold start
       if (this.isStoreKitAvailable && ScanFlowOcr?.checkEntitlementsAsync) {
-        const result = await ScanFlowOcr.checkEntitlementsAsync();
-        this.setProState(result.isPro);
+        void (async () => {
+          try {
+            const result = await ScanFlowOcr.checkEntitlementsAsync!();
+            // Honor { isPro: false } so expired subscriptions properly downgrade
+            this.setProState(result.isPro);
+          } catch (syncErr) {
+            // Offline StoreKit Guard: when checkEntitlementsAsync throws (offline / network error),
+            // preserve cached 'true' if previously cached.
+            safeWarn('[MonetizationService] background sync threw, preserving cached entitlement:', syncErr);
+          }
+        })();
       }
     } catch (err) {
-      console.warn('[MonetizationService] init failed:', err);
+      safeWarn('[MonetizationService] init failed:', err);
     } finally {
       this.initialized = true;
     }
@@ -83,7 +98,7 @@ export class MonetizationService {
       try {
         listener(val);
       } catch (err) {
-        console.error('[MonetizationService] Listener error:', err);
+        safeError('[MonetizationService] Listener error:', err);
       }
     }
   }
@@ -142,7 +157,7 @@ export class MonetizationService {
         };
       });
     } catch (err) {
-      console.warn('[MonetizationService] fetchProducts error:', err);
+      safeWarn('[MonetizationService] fetchProducts error:', err);
       return defaultProducts;
     }
   }
@@ -150,9 +165,12 @@ export class MonetizationService {
   /** Triggers StoreKit 2 native purchase sheet. */
   async purchase(productId: string): Promise<{ success: boolean; error?: string }> {
     if (!this.isStoreKitAvailable || !ScanFlowOcr?.purchaseProductAsync) {
-      // In Expo Go or mock environment: simulate unlock for testing
-      this.setProState(true);
-      return { success: true };
+      // In Expo Go or mock environment: simulate unlock for testing ONLY in __DEV__
+      if (typeof __DEV__ !== 'undefined' && __DEV__ && !this.isStoreKitAvailable) {
+        this.setProState(true);
+        return { success: true };
+      }
+      return { success: false, error: 'StoreKit is not available on this device' };
     }
 
     try {
@@ -182,15 +200,17 @@ export class MonetizationService {
       this.setProState(result.isPro);
       return { success: true, unlocked: result.isPro };
     } catch (err) {
-      console.warn('[MonetizationService] restorePurchases failed:', err);
+      safeWarn('[MonetizationService] restorePurchases failed:', err);
       return { success: false, unlocked: this.isPro };
     }
   }
 
-  /** Developer toggle to test Pro unlock in Expo Go without Apple Pay. */
+  /** Developer toggle to test Pro unlock in Expo Go without Apple Pay. Guarded strictly by __DEV__. */
   async setDevMockPro(enabled: boolean): Promise<void> {
-    await SecureStore.setItemAsync(KEY_DEV_MOCK, enabled ? 'true' : 'false', SECURE_STORE_OPTS);
-    this.setProState(enabled);
+    if (typeof __DEV__ !== 'undefined' && __DEV__ && !this.isStoreKitAvailable) {
+      await SecureStore.setItemAsync(KEY_DEV_MOCK, enabled ? 'true' : 'false', SECURE_STORE_OPTS);
+      this.setProState(enabled);
+    }
   }
 }
 

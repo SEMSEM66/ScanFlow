@@ -1,5 +1,5 @@
-import React, { useEffect, useRef, useState } from 'react';
-import { View, ActivityIndicator, StyleSheet, Platform, Alert } from 'react-native';
+import React, { useCallback, useEffect, useRef, useState } from 'react';
+import { View, ActivityIndicator, StyleSheet, Platform, Alert, AppState } from 'react-native';
 import * as Linking from 'expo-linking';
 import { Stack, ThemeProvider as NavigationThemeProvider, DefaultTheme, DarkTheme, useRouter } from 'expo-router';
 import { StatusBar } from 'expo-status-bar';
@@ -7,7 +7,7 @@ import { SafeAreaProvider } from 'react-native-safe-area-context';
 import { GestureHandlerRootView } from 'react-native-gesture-handler';
 import { ThemeProvider, useTheme } from '../src/theme';
 import { I18nProvider, useTranslation } from '../src/i18n';
-import { AppLockOverlay } from '../src/components/AppLockOverlay';
+import { AppLockOverlay, useAppLock } from '../src/components/AppLockOverlay';
 import { ScannerProvider, useScanner } from '../src/components/ScannerProvider';
 import { getDatabase } from '../src/db/database';
 import { storageService } from '../src/services/StorageService';
@@ -17,12 +17,46 @@ import { pdfToolkitService } from '../src/services/PdfToolkitService';
 import { quickActionService, type QuickActionItem } from '../src/services/QuickActionService';
 import { monetizationService } from '../src/services/MonetizationService';
 import { setEntitlementMode } from '../src/entitlements';
+import { isSafeIncomingFileUrl } from '../src/security/pathGuard';
+import { safeError, safeWarn } from '../src/utils/safeLog';
 
 function QuickActionsHandler() {
   const { scan } = useScanner();
   const router = useRouter();
   const { t } = useTranslation();
+  const { isLocked } = useAppLock();
+  const isLockedRef = useRef(isLocked);
+  useEffect(() => {
+    isLockedRef.current = isLocked;
+  }, [isLocked]);
   const handledActionRef = useRef<string | null>(null);
+  const bufferedActionRef = useRef<QuickActionItem | null>(null);
+  const initialActionHandledRef = useRef(false);
+
+  // Clear buffered quick action if app backgrounds while still locked
+  useEffect(() => {
+    const sub = AppState.addEventListener('change', (state) => {
+      if (state === 'background' && isLockedRef.current) {
+        bufferedActionRef.current = null;
+      }
+    });
+    return () => sub.remove();
+  }, []);
+
+  // Execute buffered action 1 animation frame after unlock
+  useEffect(() => {
+    if (!isLocked && bufferedActionRef.current) {
+      const action = bufferedActionRef.current;
+      bufferedActionRef.current = null;
+      requestAnimationFrame(() => {
+        if (action.id === 'scan') {
+          void scan();
+        } else if (action.id === 'search') {
+          router.push('/search' as never);
+        }
+      });
+    }
+  }, [isLocked, scan, router]);
 
   useEffect(() => {
     void quickActionService.setActions([
@@ -44,6 +78,11 @@ function QuickActionsHandler() {
       if (handledActionRef.current === key) return;
       handledActionRef.current = key;
 
+      if (isLockedRef.current) {
+        bufferedActionRef.current = action;
+        return;
+      }
+
       if (action.id === 'scan') {
         void scan();
       } else if (action.id === 'search') {
@@ -51,9 +90,12 @@ function QuickActionsHandler() {
       }
     };
 
-    const initial = quickActionService.getInitial();
-    if (initial) {
-      handleAction(initial);
+    if (!initialActionHandledRef.current) {
+      initialActionHandledRef.current = true;
+      const initial = quickActionService.getInitial();
+      if (initial) {
+        handleAction(initial);
+      }
     }
 
     const sub = quickActionService.addListener(handleAction);
@@ -69,29 +111,38 @@ function RootNavigation() {
   const { colors, isDark } = useTheme();
   const { t } = useTranslation();
   const router = useRouter();
+  const { isLocked } = useAppLock();
+  const isLockedRef = useRef(isLocked);
+  useEffect(() => {
+    isLockedRef.current = isLocked;
+  }, [isLocked]);
   const [isReady, setIsReady] = useState(false);
   const lastHandledUrlRef = useRef<string | null>(null);
+  const bufferedUrlRef = useRef<string | null>(null);
+  const initialUrlHandledRef = useRef(false);
 
   useEffect(() => {
     async function initApp() {
       try {
-        // Initialize SQLite DB & run seed migrations
-        await getDatabase();
-        // Initialize storage directory
-        await storageService.initStorageDirectory();
-        // Exported PDFs/JPGs are deleted after sharing; remove leftovers of an interrupted share
+        // Parallelize cold startup I/O (getDatabase, storage directory, monetization init)
+        await Promise.all([
+          getDatabase(),
+          storageService.initStorageDirectory(),
+          monetizationService.init(),
+        ]);
+        // Exported PDFs/JPGs are deleted after sharing; clear leftover temp caches before URL handling
         await storageService.clearCaches();
-        // Purge expired documents from 30-day Trash on launch
-        await documentRepository.purgeExpiredTrash();
-        // Initialize monetization & sync StoreKit 2 entitlements
-        await monetizationService.init();
         setEntitlementMode(monetizationService.isProUnlocked() ? 'pro' : 'free');
         // Text recognition of new / changed pages in the background (installed app only)
         ocrService.start();
       } catch (err) {
-        console.error('[ScanFlow] Initialization error:', err);
+        safeError('[ScanFlow] Initialization error:', err);
       } finally {
         setIsReady(true);
+        // Purge expired documents from 30-day Trash in background off the critical path
+        void documentRepository.purgeExpiredTrash().catch((err) => {
+          safeWarn('[ScanFlow] Purge trash error:', err);
+        });
       }
     }
     initApp();
@@ -102,35 +153,64 @@ function RootNavigation() {
     return () => unsub();
   }, []);
 
+  const processIncomingUrl = useCallback(
+    async (url: string | null) => {
+      if (!url || !isSafeIncomingFileUrl(url)) return;
+      if (lastHandledUrlRef.current === url) return;
+
+      if (isLockedRef.current) {
+        bufferedUrlRef.current = url;
+        return;
+      }
+
+      lastHandledUrlRef.current = url;
+      try {
+        const outcome = await pdfToolkitService.handleIncomingUrl(url, {
+          defaultTitle: t.library.title,
+        });
+        if (!outcome) return;
+        if (outcome.status === 'saved') {
+          router.push(`/document/${outcome.documentId}` as any);
+        } else if (outcome.status === 'unavailable') {
+          Alert.alert(t.library.importPdfUnavailableTitle, t.library.importPdfUnavailableMessage);
+        } else if (outcome.status === 'locked') {
+          Alert.alert(t.library.importPdfLockedTitle, t.library.importPdfLockedMessage);
+        } else if (outcome.status === 'failed') {
+          Alert.alert(t.common.error, t.library.importPdfFailed);
+        }
+      } finally {
+        lastHandledUrlRef.current = null;
+      }
+    },
+    [router, t]
+  );
+
   // Handle "Open in ScanFlow" incoming file:// URLs (PDFs and images from Files / Share Sheet)
   useEffect(() => {
     if (!isReady) return;
-    const processIncomingUrl = async (url: string | null) => {
-      if (!url || !url.startsWith('file://') || lastHandledUrlRef.current === url) return;
-      lastHandledUrlRef.current = url;
-      const outcome = await pdfToolkitService.handleIncomingUrl(url, {
-        defaultTitle: t.library.title,
-      });
-      if (!outcome) return;
-      if (outcome.status === 'saved') {
-        router.push(`/document/${outcome.documentId}` as any);
-      } else if (outcome.status === 'unavailable') {
-        Alert.alert(t.library.importPdfUnavailableTitle, t.library.importPdfUnavailableMessage);
-      } else if (outcome.status === 'locked') {
-        Alert.alert(t.library.importPdfLockedTitle, t.library.importPdfLockedMessage);
-      } else if (outcome.status === 'failed') {
-        Alert.alert(t.common.error, t.library.importPdfFailed);
-      }
-    };
 
-    void Linking.getInitialURL().then(processIncomingUrl);
+    if (!initialUrlHandledRef.current) {
+      initialUrlHandledRef.current = true;
+      void Linking.getInitialURL().then(processIncomingUrl);
+    }
     const sub = Linking.addEventListener('url', (event) => {
       void processIncomingUrl(event.url);
     });
     return () => {
       sub.remove();
     };
-  }, [isReady, router, t]);
+  }, [isReady, processIncomingUrl]);
+
+  // Execute buffered URL 1 animation frame after unlock
+  useEffect(() => {
+    if (!isLocked && bufferedUrlRef.current) {
+      const url = bufferedUrlRef.current;
+      bufferedUrlRef.current = null;
+      requestAnimationFrame(() => {
+        void processIncomingUrl(url);
+      });
+    }
+  }, [isLocked, processIncomingUrl]);
 
   if (!isReady) {
     return (
@@ -151,22 +231,23 @@ function RootNavigation() {
     contentStyle: { backgroundColor: sheetBackground },
   };
 
-  // AppLockOverlay keeps its children mounted and draws the lock screen above
-  // the whole window (also above modal screens and the iOS scanner), so
-  // navigation and a running scan import survive locking.
   return (
-    <ScannerProvider>
+    <>
       <QuickActionsHandler />
-      <AppLockOverlay>
-        <StatusBar style={isDark ? 'light' : 'dark'} />
-        <NavigationThemeProvider value={{
+      <StatusBar style={isDark ? 'light' : 'dark'} />
+      <NavigationThemeProvider
+        value={{
           ...(isDark ? DarkTheme : DefaultTheme),
           colors: {
             ...(isDark ? DarkTheme : DefaultTheme).colors,
-            background: colors.background, card: colors.surface, text: colors.textPrimary,
-            border: colors.border, primary: colors.primary,
+            background: colors.background,
+            card: colors.surface,
+            text: colors.textPrimary,
+            border: colors.border,
+            primary: colors.primary,
           },
-        }}>
+        }}
+      >
         <Stack
           screenOptions={{
             headerShown: false,
@@ -175,7 +256,17 @@ function RootNavigation() {
           }}
         >
           <Stack.Screen name="(tabs)" options={{ headerShown: false, title: t.library.title }} />
-          <Stack.Screen name="search" options={{ headerShown: true, title: t.search.title, headerTransparent: false, headerTintColor: colors.primary, headerStyle: { backgroundColor: colors.background }, headerTitleStyle: { color: colors.textPrimary } }} />
+          <Stack.Screen
+            name="search"
+            options={{
+              headerShown: true,
+              title: t.search.title,
+              headerTransparent: false,
+              headerTintColor: colors.primary,
+              headerStyle: { backgroundColor: colors.background },
+              headerTitleStyle: { color: colors.textPrimary },
+            }}
+          />
           <Stack.Screen
             name="sheets/adjust"
             options={{ ...sheetOptions, sheetAllowedDetents: [0.75, 1] }}
@@ -196,8 +287,11 @@ function RootNavigation() {
             name="scan"
             options={{
               presentation: 'fullScreenModal',
-              headerShown: true, title: t.scan.title, headerTransparent: false,
-              headerStyle: { backgroundColor: '#000000' }, headerTintColor: '#FFFFFF',
+              headerShown: true,
+              title: t.scan.title,
+              headerTransparent: false,
+              headerStyle: { backgroundColor: '#000000' },
+              headerTintColor: '#FFFFFF',
               headerTitleStyle: { color: '#FFFFFF' },
             }}
           />
@@ -205,8 +299,11 @@ function RootNavigation() {
             name="crop"
             options={{
               presentation: 'fullScreenModal',
-              headerShown: true, title: t.crop.title, headerTransparent: false,
-              headerStyle: { backgroundColor: '#101114' }, headerTintColor: '#FFFFFF',
+              headerShown: true,
+              title: t.crop.title,
+              headerTransparent: false,
+              headerStyle: { backgroundColor: '#101114' },
+              headerTintColor: '#FFFFFF',
               headerTitleStyle: { color: '#FFFFFF' },
             }}
           />
@@ -222,9 +319,8 @@ function RootNavigation() {
             }}
           />
         </Stack>
-        </NavigationThemeProvider>
-      </AppLockOverlay>
-    </ScannerProvider>
+      </NavigationThemeProvider>
+    </>
   );
 }
 
@@ -234,7 +330,11 @@ export default function RootLayout() {
       <SafeAreaProvider>
         <ThemeProvider>
           <I18nProvider>
-            <RootNavigation />
+            <AppLockOverlay>
+              <ScannerProvider>
+                <RootNavigation />
+              </ScannerProvider>
+            </AppLockOverlay>
           </I18nProvider>
         </ThemeProvider>
       </SafeAreaProvider>
