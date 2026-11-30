@@ -90,9 +90,12 @@ export default function CropScreen() {
       } catch (err) {
         console.error('[CropScreen] load error', err);
         if (!cancelled) {
-          Alert.alert(t.common.error, t.filters.renderFailed, [
-            { text: t.common.ok ?? 'OK', onPress: () => router.back() },
-          ]);
+          Alert.alert(
+            t.common.error,
+            t.filters.renderFailed,
+            [{ text: t.common.ok ?? 'OK', onPress: () => router.back() }],
+            { cancelable: false }
+          );
         }
       }
     })();
@@ -317,7 +320,11 @@ export default function CropScreen() {
                 accessibilityRole="button"
                 accessibilityState={{ selected: isSelected }}
               >
-                <Text style={[styles.formatPillText, isSelected && styles.formatPillTextSelected]}>
+                <Text
+                  maxFontSizeMultiplier={1.3}
+                  numberOfLines={1}
+                  style={[styles.formatPillText, isSelected && styles.formatPillTextSelected]}
+                >
                   {opt.label}
                 </Text>
               </TouchableOpacity>
@@ -414,8 +421,9 @@ const styles = StyleSheet.create({
     paddingVertical: 2,
   },
   formatPill: {
-    height: 44,
+    minHeight: 44,
     paddingHorizontal: 16,
+    paddingVertical: 10,
     alignItems: 'center',
     justifyContent: 'center',
     backgroundColor: 'rgba(255, 255, 255, 0.12)',

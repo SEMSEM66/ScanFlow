@@ -23,6 +23,7 @@ import {
   ocrService,
   pdfToolkitService,
 } from '../../src/services';
+import { resolveInitialPageIndex } from '../../src/services/PageRenderService';
 import {
   Adjustments,
   Document,
@@ -123,10 +124,7 @@ export default function DocumentDetailScreen() {
       let jumpTo = notice ? data.pages.findIndex((p) => notice.pageIds.includes(p.id)) : -1;
       if (jumpTo < 0 && !initialJumpDone.current && initialPage !== undefined) {
         initialJumpDone.current = true;
-        const pageNum = parseInt(initialPage, 10);
-        if (!Number.isNaN(pageNum)) {
-          jumpTo = pageNum >= 1 && pageNum <= data.pages.length ? pageNum - 1 : Math.max(0, Math.min(data.pages.length - 1, pageNum));
-        }
+        jumpTo = resolveInitialPageIndex(initialPage, data.pages.length);
       }
       if (jumpTo >= 0) setCurrentPageIndex(jumpTo);
       else setCurrentPageIndex((idx) => Math.min(idx, Math.max(0, data.pages.length - 1)));
