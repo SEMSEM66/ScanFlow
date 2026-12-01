@@ -28,6 +28,8 @@ import {
   storageService,
 } from '../../../src/services';
 import type { Document } from '../../../src/types';
+import { useSafeAnnouncement } from '../../../src/utils/accessibility';
+import { haptics } from '../../../src/utils/haptics';
 
 function stripPdfExtension(name: string): string {
   const trimmed = name.trim();
@@ -38,9 +40,11 @@ export default function ToolsScreen() {
   const { colors, typography, spacing } = useTheme();
   const { t, formatString } = useTranslation();
   const router = useRouter();
+  const announce = useSafeAnnouncement();
 
   const [busyMode, setBusyMode] = useState<'import' | 'pdf' | 'scan' | null>(null);
   const [progressText, setProgressText] = useState<string | null>(null);
+  const importAbortRef = useRef<AbortController | null>(null);
   const [documents, setDocuments] = useState<Document[]>([]);
   const [pickerVisible, setPickerVisible] = useState(false);
   const [qrModalVisible, setQrModalVisible] = useState(false);
@@ -66,6 +70,9 @@ export default function ToolsScreen() {
 
   const handleImportToLibrary = async () => {
     if (busyMode !== null) return;
+    void haptics.light();
+    const controller = new AbortController();
+    importAbortRef.current = controller;
     setBusyMode('import');
     setProgressText(t.library.importFiles);
     try {
@@ -76,6 +83,7 @@ export default function ToolsScreen() {
       });
       const outcome = await pdfToolkitService.pickAndImportFiles({
         defaultTitle,
+        signal: controller.signal,
         onProgress: (current: number, total: number) => {
           setProgressText(formatString(t.scan.processing, { current, total }));
         },
@@ -91,13 +99,20 @@ export default function ToolsScreen() {
         Alert.alert(t.common.error, t.library.importPdfFailed);
       }
     } finally {
+      importAbortRef.current = null;
       setBusyMode(null);
       setProgressText(null);
     }
   };
 
+  const handleCancelImport = () => {
+    importAbortRef.current?.abort();
+    announce(t.scan.importCancelled);
+  };
+
   const handleConvertPdfFile = async () => {
     if (busyMode !== null) return;
+    void haptics.light();
     let pickedUri: string | null = null;
     try {
       const result = await DocumentPicker.getDocumentAsync({
@@ -155,6 +170,7 @@ export default function ToolsScreen() {
 
   const handleOpenScanPicker = async () => {
     if (busyMode !== null) return;
+    void haptics.light();
     await loadDocuments();
     if (documents.length === 0) {
       const fresh = await documentRepository.getAll();
@@ -237,7 +253,10 @@ export default function ToolsScreen() {
           <TouchableOpacity
             activeOpacity={0.75}
             disabled={busyMode !== null}
-            onPress={() => setIdCardModalVisible(true)}
+            onPress={() => {
+              void haptics.light();
+              setIdCardModalVisible(true);
+            }}
             style={[
               styles.actionButton,
               {
@@ -249,7 +268,9 @@ export default function ToolsScreen() {
           >
             <View style={styles.actionInner}>
               <View style={styles.actionLeft}>
-                <Icon name="creditcard" size={20} color={colors.primary} style={{ marginRight: 12 }} />
+                <View style={[styles.iconBox, { backgroundColor: colors.primarySubdued }]}>
+                  <Icon name="creditcard" size={18} color={colors.primary} />
+                </View>
                 <View style={{ flex: 1 }}>
                   <Text style={[typography.bodyBold, { color: colors.textPrimary }]}>
                     {t.tools.idCardModeTitle}
@@ -267,7 +288,10 @@ export default function ToolsScreen() {
           <TouchableOpacity
             activeOpacity={0.75}
             disabled={busyMode !== null}
-            onPress={() => setQrModalVisible(true)}
+            onPress={() => {
+              void haptics.light();
+              setQrModalVisible(true);
+            }}
             style={[
               styles.actionButton,
               {
@@ -280,7 +304,9 @@ export default function ToolsScreen() {
           >
             <View style={styles.actionInner}>
               <View style={styles.actionLeft}>
-                <Icon name="qrcode.viewfinder" size={20} color={colors.primary} style={{ marginRight: 12 }} />
+                <View style={[styles.iconBox, { backgroundColor: colors.primarySubdued }]}>
+                  <Icon name="qrcode.viewfinder" size={18} color={colors.primary} />
+                </View>
                 <View style={{ flex: 1 }}>
                   <Text style={[typography.bodyBold, { color: colors.textPrimary }]}>
                     {t.tools.qrScannerTitle}
@@ -298,7 +324,10 @@ export default function ToolsScreen() {
           <TouchableOpacity
             activeOpacity={0.75}
             disabled={busyMode !== null}
-            onPress={() => setSigModalVisible(true)}
+            onPress={() => {
+              void haptics.light();
+              setSigModalVisible(true);
+            }}
             style={[
               styles.actionButton,
               {
@@ -311,7 +340,9 @@ export default function ToolsScreen() {
           >
             <View style={styles.actionInner}>
               <View style={styles.actionLeft}>
-                <Icon name="signature" size={20} color={colors.primary} style={{ marginRight: 12 }} />
+                <View style={[styles.iconBox, { backgroundColor: colors.primarySubdued }]}>
+                  <Icon name="signature" size={18} color={colors.primary} />
+                </View>
                 <View style={{ flex: 1 }}>
                   <Text style={[typography.bodyBold, { color: colors.textPrimary }]}>
                     {t.tools.signaturesTitle}
@@ -332,31 +363,53 @@ export default function ToolsScreen() {
         </Text>
 
         <View style={[styles.card, { backgroundColor: colors.card, borderColor: colors.cardBorder, marginBottom: spacing.lg }]}>
-          <TouchableOpacity
-            activeOpacity={0.75}
-            disabled={busyMode !== null}
-            onPress={() => void handleImportToLibrary()}
-            style={[
-              styles.actionButton,
-              {
-                backgroundColor: colors.surfaceSubdued,
-                borderColor: colors.borderLight,
-                borderWidth: hairline,
-                opacity: busyMode !== null && busyMode !== 'import' ? 0.5 : 1,
-              },
-            ]}
-          >
-            {busyMode === 'import' ? (
-              <View style={styles.busyRow}>
-                <ActivityIndicator size="small" color={colors.primary} />
-                <Text style={[typography.bodyBold, { color: colors.textPrimary, marginLeft: 10 }]}>
-                  {progressText ?? t.library.importFiles}
+          {busyMode === 'import' ? (
+            <View
+              style={[
+                styles.actionButton,
+                styles.busyBannerRow,
+                {
+                  backgroundColor: colors.primarySubdued,
+                  borderColor: colors.primaryBorder,
+                  borderWidth: hairline,
+                },
+              ]}
+            >
+              <ActivityIndicator size="small" color={colors.primary} />
+              <Text numberOfLines={1} style={[typography.footnote, { color: colors.textPrimary, fontWeight: '600', flex: 1, marginLeft: 10 }]}>
+                {progressText ?? t.library.importFiles}
+              </Text>
+              <TouchableOpacity
+                onPress={handleCancelImport}
+                style={styles.busyCancelBtn}
+                accessibilityRole="button"
+                accessibilityLabel={t.common.cancel}
+              >
+                <Text style={[typography.footnote, { color: colors.primary, fontWeight: '700' }]}>
+                  {t.common.cancel}
                 </Text>
-              </View>
-            ) : (
+              </TouchableOpacity>
+            </View>
+          ) : (
+            <TouchableOpacity
+              activeOpacity={0.75}
+              disabled={busyMode !== null}
+              onPress={() => void handleImportToLibrary()}
+              style={[
+                styles.actionButton,
+                {
+                  backgroundColor: colors.surfaceSubdued,
+                  borderColor: colors.borderLight,
+                  borderWidth: hairline,
+                  opacity: busyMode !== null ? 0.5 : 1,
+                },
+              ]}
+            >
               <View style={styles.actionInner}>
                 <View style={styles.actionLeft}>
-                  <Icon name="doc.badge.plus" size={20} color={colors.primary} style={{ marginRight: 12 }} />
+                  <View style={[styles.iconBox, { backgroundColor: colors.primarySubdued }]}>
+                    <Icon name="doc.badge.plus" size={18} color={colors.primary} />
+                  </View>
                   <View style={{ flex: 1 }}>
                     <Text style={[typography.bodyBold, { color: colors.textPrimary }]}>
                       {t.tools.importPdfTitle}
@@ -368,8 +421,8 @@ export default function ToolsScreen() {
                 </View>
                 <Icon name="chevron.right" size={16} color={colors.textMuted} />
               </View>
-            )}
-          </TouchableOpacity>
+            </TouchableOpacity>
+          )}
         </View>
 
         {/* Section: Convert to Word */}
@@ -462,7 +515,9 @@ export default function ToolsScreen() {
             ) : (
               <View style={styles.actionInner}>
                 <View style={styles.actionLeft}>
-                  <Icon name="doc.text" size={20} color={colors.primary} style={{ marginRight: 12 }} />
+                  <View style={[styles.iconBox, { backgroundColor: colors.primarySubdued }]}>
+                    <Icon name="doc.text" size={18} color={colors.primary} />
+                  </View>
                   <View style={{ flex: 1 }}>
                     <Text style={[typography.bodyBold, { color: colors.textPrimary }]}>
                       {t.tools.pickScanButton}
@@ -618,8 +673,16 @@ const styles = StyleSheet.create({
     alignItems: 'center',
   },
   featureIconBox: {
-    width: 44,
-    height: 44,
+    width: 36,
+    height: 36,
+    ...corner(NESTED_RADIUS),
+    alignItems: 'center',
+    justifyContent: 'center',
+    marginRight: 12,
+  },
+  iconBox: {
+    width: 36,
+    height: 36,
     ...corner(NESTED_RADIUS),
     alignItems: 'center',
     justifyContent: 'center',
@@ -650,6 +713,18 @@ const styles = StyleSheet.create({
     justifyContent: 'center',
     paddingVertical: 4,
   },
+  busyBannerRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    minHeight: 44,
+    paddingVertical: 4,
+  },
+  busyCancelBtn: {
+    minHeight: 44,
+    paddingHorizontal: 10,
+    justifyContent: 'center',
+    alignItems: 'center',
+  },
   privacyBadge: {
     flexDirection: 'row',
     alignItems: 'center',
@@ -669,7 +744,7 @@ const styles = StyleSheet.create({
   },
   modalHeaderBtn: {
     width: 80,
-    minHeight: 36,
+    minHeight: 44,
     justifyContent: 'center',
   },
   modalHeaderTitle: {

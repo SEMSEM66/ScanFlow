@@ -37,6 +37,7 @@ import { findMatchingWordBoxes } from '../../src/ocr/highlight';
 import { ocrKey } from '../../src/ocr/text';
 import type { PageTextRecord } from '../../src/ocr/types';
 import { UndoStack } from '../../src/utils/undoStack';
+import { useSafeAnnouncement } from '../../src/utils/accessibility';
 import { adjustSheetSession } from '../../src/components/adjustSheetSession';
 import {
   FilterStrip,
@@ -78,6 +79,7 @@ export default function DocumentDetailScreen() {
   const { colors, typography, radius } = useTheme();
   const { t, formatString } = useTranslation();
   const scanner = useScanner();
+  const announce = useSafeAnnouncement();
 
   // Document & Pages state
   const [loading, setLoading] = useState(true);
@@ -88,12 +90,15 @@ export default function DocumentDetailScreen() {
   const [thumbState, setThumbState] = useState<{ key: string; map: Partial<Record<FilterType, string>> }>({ key: '', map: {} });
   const [area, setArea] = useState<{ w: number; h: number } | null>(null);
   const [aspect, setAspect] = useState(1 / Math.SQRT2);
-  // Freshly imported pages without a detected document edge (review banner)
+  // Freshly imported pages without a detected document edge or flagged blank/sideways (review banner)
   const [reviewIds, setReviewIds] = useState<string[]>([]);
+  const [blankPageIds, setBlankPageIds] = useState<string[]>([]);
+  const [sidewaysPageIds, setSidewaysPageIds] = useState<string[]>([]);
 
   // In-document OCR Find & Highlight
   const [isFindVisible, setIsFindVisible] = useState(initialHighlight.length > 0);
   const [findQuery, setFindQuery] = useState(initialHighlight);
+  const [ocrEnabled, setOcrEnabled] = useState(true);
   const [pageOcrState, setPageOcrState] = useState<{
     pageId: string;
     geometryKey: string;
@@ -164,6 +169,12 @@ export default function DocumentDetailScreen() {
       if (notice && notice.undetectedPageIds.length > 0) {
         setReviewIds((prev) => Array.from(new Set([...prev, ...notice.undetectedPageIds])));
       }
+      if (notice?.blankPageIds && notice.blankPageIds.length > 0) {
+        setBlankPageIds((prev) => Array.from(new Set([...prev, ...notice.blankPageIds!])));
+      }
+      if (notice?.sidewaysPageIds && notice.sidewaysPageIds.length > 0) {
+        setSidewaysPageIds((prev) => Array.from(new Set([...prev, ...notice.sidewaysPageIds!])));
+      }
     } catch (err) {
       console.error('[DocumentDetailScreen] Error loading document:', err);
     } finally {
@@ -200,8 +211,12 @@ export default function DocumentDetailScreen() {
     const annKey = currentAnnotationsKey;
     const loadPageOcr = async () => {
       try {
-        const map = await ocrService.textForDocument(docId, [targetPage]);
+        const [map, enabled] = await Promise.all([
+          ocrService.textForDocument(docId, [targetPage]),
+          ocrService.available ? ocrService.isEnabled() : Promise.resolve(false),
+        ]);
         if (active) {
+          setOcrEnabled(enabled);
           setPageOcrState({
             pageId: targetPage.id,
             geometryKey: geomKey,
@@ -575,6 +590,41 @@ export default function DocumentDetailScreen() {
     router.push({ pathname: '/crop', params: { pageId: page.id, documentId: id } });
   };
 
+  const isCurrentBlank = !!currentPage && blankPageIds.includes(currentPage.id);
+  const isCurrentSideways = !!currentPage && !isCurrentBlank && sidewaysPageIds.includes(currentPage.id);
+
+  const dismissBlankPage = (pageId: string) => {
+    setBlankPageIds((prev) => prev.filter((pid) => pid !== pageId));
+  };
+
+  const handleDeleteBlankPage = async () => {
+    if (!currentPage || !document) return;
+    const targetId = currentPage.id;
+    setBlankPageIds((prev) => prev.filter((pid) => pid !== targetId));
+    setSidewaysPageIds((prev) => prev.filter((pid) => pid !== targetId));
+    setReviewIds((prev) => prev.filter((pid) => pid !== targetId));
+    if (pages.length <= 1) {
+      deletePageAt(currentPageIndex);
+      return;
+    }
+    await documentRepository.deletePage(targetId);
+    setCurrentPageIndex((i) => Math.max(0, Math.min(i, pages.length - 2)));
+    await loadDocumentData();
+    announce(t.scan.blankPageDeleted);
+  };
+
+  const dismissSidewaysPage = (pageId: string) => {
+    setSidewaysPageIds((prev) => prev.filter((pid) => pid !== pageId));
+  };
+
+  const handleRotateSidewaysPage = async () => {
+    if (!currentPage) return;
+    const targetId = currentPage.id;
+    setSidewaysPageIds((prev) => prev.filter((pid) => pid !== targetId));
+    await handleRotate();
+    announce(t.scan.sidewaysPageRotated);
+  };
+
   const handleMovePage = async (from: number, to: number) => {
     if (!document || to < 0 || to >= pages.length) return;
     const next = [...pages];
@@ -690,11 +740,20 @@ export default function DocumentDetailScreen() {
           />
           {findQuery.trim().length > 0 ? (
             <Text style={[typography.caption1, { color: highlightBoxes.length > 0 ? colors.primary : colors.textMuted, fontWeight: '600' }]}>
-              {highlightBoxes.length === 0
-                ? t.filters.findNoMatches
-                : highlightBoxes.length === 1
-                  ? t.filters.findMatchOne
-                  : formatString(t.filters.findMatches, { count: highlightBoxes.length })}
+              {!ocrService.available
+                ? t.scan.findOcrUnavailable
+                : highlightBoxes.length > 0
+                  ? highlightBoxes.length === 1
+                    ? t.filters.findMatchOne
+                    : formatString(t.filters.findMatches, { count: highlightBoxes.length })
+                  : ocrEnabled &&
+                      (!pageOcrState ||
+                        pageOcrState.pageId !== currentPage.id ||
+                        pageOcrState.geometryKey !== currentGeometryKey ||
+                        pageOcrState.annotationsKey !== currentAnnotationsKey ||
+                        pageOcrState.record === null)
+                    ? t.scan.findOcrPending
+                    : t.filters.findNoMatches}
             </Text>
           ) : null}
           {findQuery.length > 0 ? (
@@ -721,8 +780,62 @@ export default function DocumentDetailScreen() {
         </View>
       ) : null}
 
-      {/* Review hint: imported pages where no document edge was found */}
-      {reviewPages.length > 0 ? (
+      {/* Review hint: blank page, sideways page, or undetected document edge */}
+      {isCurrentBlank ? (
+        <Card radius={radius.md} color={colors.primarySubdued} borderColor={colors.primaryBorder} style={styles.contentReviewBanner}>
+          <View style={styles.contentReviewHeader}>
+            <Icon name="doc" size={18} color={colors.primary} />
+            <Text numberOfLines={2} style={[typography.footnote, styles.reviewText, { color: colors.textPrimary, fontWeight: '600' }]}>
+              {t.scan.blankPageTitle}
+            </Text>
+          </View>
+          <View style={styles.contentReviewActions}>
+            <TouchableOpacity
+              onPress={() => void handleDeleteBlankPage()}
+              style={styles.contentReviewButton}
+              accessibilityRole="button"
+              accessibilityLabel={t.scan.blankPageActionDelete}
+            >
+              <Text style={[typography.footnote, { color: colors.danger, fontWeight: '700' }]}>{t.scan.blankPageActionDelete}</Text>
+            </TouchableOpacity>
+            <TouchableOpacity
+              onPress={() => dismissBlankPage(currentPage.id)}
+              style={styles.contentReviewButton}
+              accessibilityRole="button"
+              accessibilityLabel={t.scan.blankPageActionKeep}
+            >
+              <Text style={[typography.footnote, { color: colors.primary, fontWeight: '700' }]}>{t.scan.blankPageActionKeep}</Text>
+            </TouchableOpacity>
+          </View>
+        </Card>
+      ) : isCurrentSideways ? (
+        <Card radius={radius.md} color={colors.primarySubdued} borderColor={colors.primaryBorder} style={styles.contentReviewBanner}>
+          <View style={styles.contentReviewHeader}>
+            <Icon name="rotate.right" size={18} color={colors.primary} />
+            <Text numberOfLines={2} style={[typography.footnote, styles.reviewText, { color: colors.textPrimary, fontWeight: '600' }]}>
+              {t.scan.sidewaysPageTitle}
+            </Text>
+          </View>
+          <View style={styles.contentReviewActions}>
+            <TouchableOpacity
+              onPress={() => void handleRotateSidewaysPage()}
+              style={styles.contentReviewButton}
+              accessibilityRole="button"
+              accessibilityLabel={t.scan.sidewaysPageActionRotate}
+            >
+              <Text style={[typography.footnote, { color: colors.primary, fontWeight: '700' }]}>{t.scan.sidewaysPageActionRotate}</Text>
+            </TouchableOpacity>
+            <TouchableOpacity
+              onPress={() => dismissSidewaysPage(currentPage.id)}
+              style={styles.contentReviewButton}
+              accessibilityRole="button"
+              accessibilityLabel={t.scan.sidewaysPageActionIgnore}
+            >
+              <Text style={[typography.footnote, { color: colors.textSecondary, fontWeight: '700' }]}>{t.scan.sidewaysPageActionIgnore}</Text>
+            </TouchableOpacity>
+          </View>
+        </Card>
+      ) : reviewPages.length > 0 ? (
         <Card radius={radius.md} color={colors.primarySubdued} borderColor={colors.primaryBorder} style={styles.reviewBanner}>
           <Icon name="crop" size={18} color={colors.primary} />
           <Text numberOfLines={2} style={[typography.footnote, styles.reviewText, { color: colors.textPrimary }]}>
@@ -789,7 +902,7 @@ export default function DocumentDetailScreen() {
             ) : null}
             {isRendering || !showUri ? (
               <View style={styles.processingOverlay}>
-                <ActivityIndicator size="large" color={colors.primary} />
+                <ActivityIndicator size="large" color="#FFFFFF" />
                 <Text style={[typography.footnote, { color: '#FFFFFF', marginTop: 8 }]}>
                   {t.filters.rendering}
                 </Text>
@@ -845,7 +958,9 @@ export default function DocumentDetailScreen() {
             >
               <Icon name="arrow.uturn.backward" size={18} color={colors.textPrimary} />
             </TouchableOpacity>
-          ) : null}
+          ) : (
+            <View style={styles.undoPlaceholder} />
+          )}
           <TouchableOpacity
             activeOpacity={0.7}
             onPress={() => setIsAnnotationModalVisible(true)}
@@ -866,7 +981,9 @@ export default function DocumentDetailScreen() {
             >
               <Icon name="arrow.uturn.forward" size={18} color={colors.textPrimary} />
             </TouchableOpacity>
-          ) : null}
+          ) : (
+            <View style={styles.undoPlaceholder} />
+          )}
         </View>
       </View>
 
@@ -962,7 +1079,7 @@ const styles = StyleSheet.create({
     left: 0,
     right: 0,
     bottom: 0,
-    backgroundColor: 'rgba(0, 0, 0, 0.45)',
+    backgroundColor: 'rgba(0, 0, 0, 0.68)',
     zIndex: 10,
     alignItems: 'center',
     justifyContent: 'center',
@@ -1020,6 +1137,36 @@ const styles = StyleSheet.create({
   reviewClose: {
     padding: 2,
   },
+  contentReviewBanner: {
+    flexDirection: 'row',
+    flexWrap: 'wrap',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    marginHorizontal: 16,
+    marginBottom: 4,
+    paddingVertical: 6,
+    paddingHorizontal: 12,
+    gap: 8,
+  },
+  contentReviewHeader: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 8,
+    flexShrink: 1,
+    minWidth: 140,
+  },
+  contentReviewActions: {
+    flexDirection: 'row',
+    flexWrap: 'wrap',
+    alignItems: 'center',
+    gap: 4,
+  },
+  contentReviewButton: {
+    minHeight: 44,
+    paddingHorizontal: 10,
+    justifyContent: 'center',
+    alignItems: 'center',
+  },
   findBar: {
     flexDirection: 'row',
     alignItems: 'center',
@@ -1054,6 +1201,11 @@ const styles = StyleSheet.create({
     ...capsule(44),
     alignItems: 'center',
     justifyContent: 'center',
+    marginTop: 8,
+  },
+  undoPlaceholder: {
+    width: 44,
+    height: 44,
     marginTop: 8,
   },
 });

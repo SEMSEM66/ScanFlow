@@ -1,7 +1,26 @@
+import type { PageContentAnalysis } from '../imaging/blankAndOrientation';
 import type { DocumentPage, FilterType, NewPageInput } from '../types';
 import { documentRepository } from './DocumentRepository';
 import { imagePipeline, type ImportOptions } from './ImagePipelineService';
 import { storageService } from './StorageService';
+
+export class ImportAbortedError extends Error {
+  constructor() {
+    super('Import aborted');
+    this.name = 'AbortError';
+  }
+}
+
+export function isAbortError(err: unknown): boolean {
+  return err instanceof Error && (err.name === 'AbortError' || err instanceof ImportAbortedError);
+}
+
+const analysesByResult = new WeakMap<NewPageInput[], (PageContentAnalysis | null)[]>();
+
+/** Returns the per-page content analysis collected during `importPages`, if available. */
+export function getImportContentAnalyses(pages: NewPageInput[]): (PageContentAnalysis | null)[] | undefined {
+  return analysesByResult.get(pages);
+}
 
 const inFlightPreviews = new Map<string, Promise<DocumentPage | null>>();
 
@@ -68,12 +87,16 @@ export async function ensurePagePreview(pageId: string): Promise<DocumentPage | 
 export async function importPages(
   uris: string[],
   onProgress?: (current: number, total: number) => void,
-  options: ImportOptions & { defaultFilter?: FilterType } = {}
+  options: ImportOptions & { defaultFilter?: FilterType; signal?: AbortSignal } = {}
 ): Promise<NewPageInput[]> {
   const out: NewPageInput[] = [];
+  const analyses: (PageContentAnalysis | null)[] = [];
   const filter: FilterType = options.defaultFilter ?? 'auto';
   try {
     for (let i = 0; i < uris.length; i++) {
+      if (options.signal?.aborted) {
+        throw new ImportAbortedError();
+      }
       onProgress?.(i + 1, uris.length);
       const img = await imagePipeline.importImage(uris[i], options);
       out.push({
@@ -84,11 +107,16 @@ export async function importPages(
         rotation: 0,
         pageFormat: 'auto',
       });
+      analyses.push(img.contentAnalysis ?? null);
+      if (options.signal?.aborted) {
+        throw new ImportAbortedError();
+      }
     }
   } catch (err) {
     await discardImportedPages(out);
     throw err;
   }
+  analysesByResult.set(out, analyses);
   return out;
 }
 

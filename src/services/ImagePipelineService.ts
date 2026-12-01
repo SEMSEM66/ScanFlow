@@ -17,6 +17,7 @@ import {
   type RenderState,
   type SkiaApi,
 } from '../imaging';
+import { analyzePageContent, type PageContentAnalysis } from '../imaging/blankAndOrientation';
 import type { DocumentPage, ExportQuality } from '../types';
 import { storageService } from './StorageService';
 
@@ -54,11 +55,15 @@ export interface ImportedImage {
   height: number;
   /** null when detection was skipped (pages from the system document scanner are already cropped). */
   detection: DetectionResult | null;
+  /** null when content analysis was skipped or failed. */
+  contentAnalysis: PageContentAnalysis | null;
 }
 
 export interface ImportOptions {
   /** Run edge detection on the imported image (default true). */
   detect?: boolean;
+  /** Run blank/orientation analysis on the imported image (default true). */
+  analyzeContent?: boolean;
 }
 
 export interface RenderedPage {
@@ -150,6 +155,7 @@ export class ImagePipelineService {
    */
   importImage(sourceUri: string, options: ImportOptions = {}): Promise<ImportedImage> {
     const detect = options.detect ?? true;
+    const analyzeContent = options.analyzeContent ?? true;
     return this.enqueue(async () => {
       const ctx = ImageManipulator.manipulate(sourceUri, {
         maxWidth: ORIGINAL_MAX_LONG_SIDE,
@@ -167,16 +173,25 @@ export class ImagePipelineService {
         await storageService.deleteFile(originalUri); // not referenced by any page yet
         throw err;
       }
-      // a failing detection must not fail the import: the page keeps the full image (review banner)
+      // a failing detection/analysis must not fail the import: the page keeps the full image (review banner)
       let detection: DetectionResult | null = null;
+      let contentAnalysis: PageContentAnalysis | null = null;
       if (detect) {
         try {
-          detection = await this.detectOn(proxyUri);
+          const res = await this.detectAndAnalyzeOn(proxyUri, analyzeContent);
+          detection = res.detection;
+          contentAnalysis = res.contentAnalysis;
         } catch (err) {
           console.warn('[ImagePipeline] edge detection failed', err);
         }
+      } else if (analyzeContent) {
+        try {
+          contentAnalysis = await this.analyzeOn(proxyUri);
+        } catch (err) {
+          console.warn('[ImagePipeline] content analysis failed', err);
+        }
       }
-      return { originalUri, proxyUri, width: baked.width, height: baked.height, detection };
+      return { originalUri, proxyUri, width: baked.width, height: baked.height, detection, contentAnalysis };
     });
   }
 
@@ -220,11 +235,35 @@ export class ImagePipelineService {
   }
 
   private async detectOn(uri: string): Promise<DetectionResult> {
+    const { detection } = await this.detectAndAnalyzeOn(uri, false);
+    return detection;
+  }
+
+  private async detectAndAnalyzeOn(
+    uri: string,
+    analyzeContent: boolean
+  ): Promise<{ detection: DetectionResult; contentAnalysis: PageContentAnalysis | null }> {
     const img = await this.decodeFile(uri, true);
     const small = this.r.downscale(img, DETECT_LONG_SIDE);
     const rgba = this.r.readRgba(small);
     if (small !== img) small.dispose?.();
-    return detectDocument(rgba);
+    const detection = detectDocument(rgba);
+    const contentAnalysis = analyzeContent ? this.runContentAnalysis(rgba.data, rgba.width, rgba.height) : null;
+    return { detection, contentAnalysis };
+  }
+
+  private async analyzeOn(uri: string): Promise<PageContentAnalysis> {
+    const img = await this.decodeFile(uri, true);
+    const small = this.r.downscale(img, DETECT_LONG_SIDE);
+    const rgba = this.r.readRgba(small);
+    if (small !== img) small.dispose?.();
+    return this.runContentAnalysis(rgba.data, rgba.width, rgba.height);
+  }
+
+  private runContentAnalysis(data: Uint8Array | Uint8ClampedArray, width: number, height: number): PageContentAnalysis {
+    const raw = analyzePageContent(data, width, height);
+    // Debate Guard: never suggest rotating a page that is likely blank
+    return raw.isLikelyBlank ? { ...raw, isLikelySideways: false } : raw;
   }
 
   /** Size of an image file in px (decoded via the proxy cache). */
