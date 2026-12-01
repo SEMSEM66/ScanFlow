@@ -34,6 +34,7 @@ import {
 } from '../../src/types';
 import { FILTER_ORDER } from '../../src/imaging/filters';
 import { nextRotation } from '../../src/imaging/pageState';
+import { movePageToIndex } from '../../src/db/documentOperations';
 import { findMatchingWordBoxes } from '../../src/ocr/highlight';
 import { ocrKey } from '../../src/ocr/text';
 import type { PageTextRecord } from '../../src/ocr/types';
@@ -668,13 +669,69 @@ export default function DocumentDetailScreen() {
   };
 
   const handleMovePage = async (from: number, to: number) => {
-    if (!document || to < 0 || to >= pages.length) return;
-    const next = [...pages];
-    const [moved] = next.splice(from, 1);
-    next.splice(to, 0, moved);
-    setPages(next.map((p, i) => ({ ...p, pageNumber: i + 1 })));
+    if (!document) return;
+    const nextIds = movePageToIndex(
+      pages.map((p) => p.id),
+      from,
+      to
+    );
+    if (!nextIds) return;
+    const byId = new Map(pages.map((p) => [p.id, p]));
+    const next = nextIds.map((pid, idx) => ({ ...byId.get(pid)!, pageNumber: idx + 1 }));
+    setPages(next);
     if (currentPage) setCurrentPageIndex(next.findIndex((p) => p.id === currentPage.id));
-    await documentRepository.reorderPages(document.id, next.map((p) => p.id));
+    await documentRepository.reorderPages(document.id, nextIds);
+    announce(formatString(t.accessibility.pageMoved, { page: to + 1 }));
+  };
+
+  const handleDuplicatePage = async (pageId: string) => {
+    if (!document) return;
+    try {
+      const created = await documentRepository.duplicatePage(pageId);
+      if (!created) return;
+      await loadDocumentData();
+      announce(t.accessibility.pageDuplicated);
+    } catch (err) {
+      safeError('[DocumentDetailScreen] Duplicate page failed:', err);
+      Alert.alert(t.common.error, t.filters.duplicatePageFailed);
+    }
+  };
+
+  const handleBatchRotatePages = async (pageIds: string[]) => {
+    if (!document || pageIds.length === 0) return;
+    try {
+      const pageMap = new Map(pages.map((p) => [p.id, p]));
+      const groups = new Map<ReturnType<typeof nextRotation>, string[]>();
+      for (const pid of pageIds) {
+        const page = pageMap.get(pid);
+        if (!page) continue;
+        const targetRotation = nextRotation(page.rotation);
+        const list = groups.get(targetRotation);
+        if (list) list.push(pid);
+        else groups.set(targetRotation, [pid]);
+      }
+      for (const [rotation, groupIds] of groups) {
+        await documentRepository.batchUpdatePages(document.id, groupIds, { rotation });
+      }
+      await loadDocumentData();
+      ocrService.kick(400);
+      announce(formatString(t.accessibility.pagesUpdated, { count: pageIds.length }));
+    } catch (err) {
+      safeError('[DocumentDetailScreen] Batch rotate failed:', err);
+      Alert.alert(t.common.error, t.filters.batchUpdateFailed);
+    }
+  };
+
+  const handleBatchFilterPages = async (pageIds: string[], filter: FilterType) => {
+    if (!document || pageIds.length === 0) return;
+    try {
+      await documentRepository.batchUpdatePages(document.id, pageIds, { filter });
+      await loadDocumentData();
+      announce(formatString(t.accessibility.pagesUpdated, { count: pageIds.length }));
+    } catch (err) {
+      safeError('[DocumentDetailScreen] Batch filter failed:', err);
+      Alert.alert(t.common.error, t.filters.batchUpdateFailed);
+    }
   };
 
   const handleSaveAnnotations = async (nextAnnotations: PageAnnotation[]) => {
@@ -1047,6 +1104,9 @@ export default function DocumentDetailScreen() {
           if (page) closeEditorThen(() => scanPages(page.id));
         }}
         onAddPage={() => closeEditorThen(handleAddPage)}
+        onDuplicatePage={(pageId) => void handleDuplicatePage(pageId)}
+        onBatchRotatePages={(pageIds) => void handleBatchRotatePages(pageIds)}
+        onBatchFilterPages={(pageIds, filter) => void handleBatchFilterPages(pageIds, filter)}
         onExtractPages={handleExtractPages}
         onSplitAtPage={handleSplitAtPage}
         onDismiss={runEditorAction}

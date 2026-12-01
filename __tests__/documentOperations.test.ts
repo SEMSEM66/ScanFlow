@@ -4,6 +4,7 @@ import { DatabaseSync } from 'node:sqlite';
 import {
   MIN_PDF_PASSWORD_LENGTH,
   deduplicateFileNames,
+  movePageToIndex,
   planPageExtraction,
   planPageSplit,
   sanitizeFileName,
@@ -106,6 +107,30 @@ describe('documentOperations (M1 PDF Toolkit)', () => {
       const all = ['p1', 'p2', 'p3', 'p4'];
       expect(planPageExtraction(all, ['p4', 'p2', 'unknown', 'p2'])).toEqual(['p2', 'p4']);
       expect(planPageExtraction(all, [])).toEqual([]);
+    });
+  });
+
+  describe('movePageToIndex', () => {
+    it('moves a page to any target index without mutating the input array', () => {
+      const pages = Array.from({ length: 50 }, (_, i) => `p${i + 1}`);
+      const movedToStart = movePageToIndex(pages, 41, 0);
+      expect(movedToStart).not.toBeNull();
+      expect(movedToStart![0]).toBe('p42');
+      expect(movedToStart![1]).toBe('p1');
+      expect(movedToStart![41]).toBe('p41');
+      expect(movedToStart![49]).toBe('p50');
+      expect(pages[0]).toBe('p1');
+
+      const movedToEnd = movePageToIndex(['a', 'b', 'c', 'd'], 0, 3);
+      expect(movedToEnd).toEqual(['b', 'c', 'd', 'a']);
+    });
+
+    it('returns null for out-of-range, non-integer, or no-op moves', () => {
+      expect(movePageToIndex(['a', 'b'], 0, 0)).toBeNull();
+      expect(movePageToIndex(['a', 'b'], -1, 1)).toBeNull();
+      expect(movePageToIndex(['a', 'b'], 0, 2)).toBeNull();
+      expect(movePageToIndex(['a', 'b'], 0.5, 1)).toBeNull();
+      expect(movePageToIndex([], 0, 0)).toBeNull();
     });
   });
 
