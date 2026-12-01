@@ -8,6 +8,11 @@ import { GestureHandlerRootView } from 'react-native-gesture-handler';
 import { ThemeProvider, useTheme } from '../src/theme';
 import { I18nProvider, useTranslation } from '../src/i18n';
 import { AppLockOverlay, useAppLock } from '../src/components/AppLockOverlay';
+import {
+  OnboardingModal,
+  loadOnboardingPromptMode,
+  markOnboardingVersionSeen,
+} from '../src/components/OnboardingModal';
 import { ScannerProvider, useScanner } from '../src/components/ScannerProvider';
 import { getDatabase } from '../src/db/database';
 import { storageService } from '../src/services/StorageService';
@@ -117,6 +122,9 @@ function RootNavigation() {
     isLockedRef.current = isLocked;
   }, [isLocked]);
   const [isReady, setIsReady] = useState(false);
+  const [onboardingMode, setOnboardingMode] = useState<'onboarding' | 'whats_new' | null>(null);
+  const [onboardingVisible, setOnboardingVisible] = useState(false);
+  const onboardingCheckedRef = useRef(false);
   const lastHandledUrlRef = useRef<string | null>(null);
   const bufferedUrlRef = useRef<string | null>(null);
   const initialUrlHandledRef = useRef(false);
@@ -211,6 +219,28 @@ function RootNavigation() {
       });
     }
   }, [isLocked, processIncomingUrl]);
+
+  // Present First-Run Onboarding / What's New only after initialization settles AND App Lock is unlocked
+  useEffect(() => {
+    if (!isReady || isLocked || onboardingCheckedRef.current) return;
+    onboardingCheckedRef.current = true;
+    let active = true;
+    void loadOnboardingPromptMode().then((mode) => {
+      if (!active) return;
+      if (mode !== 'none') {
+        setOnboardingMode(mode);
+        setOnboardingVisible(true);
+      }
+    });
+    return () => {
+      active = false;
+    };
+  }, [isReady, isLocked]);
+
+  const handleCloseOnboarding = useCallback(() => {
+    setOnboardingVisible(false);
+    void markOnboardingVersionSeen();
+  }, []);
 
   if (!isReady) {
     return (
@@ -320,6 +350,13 @@ function RootNavigation() {
           />
         </Stack>
       </NavigationThemeProvider>
+      {onboardingMode && !isLocked ? (
+        <OnboardingModal
+          visible={onboardingVisible}
+          mode={onboardingMode}
+          onClose={handleCloseOnboarding}
+        />
+      ) : null}
     </>
   );
 }

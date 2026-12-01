@@ -31,12 +31,12 @@ function formatLanguageChipLabel(code: string): string {
 const CARD_RADIUS = radius.lg;
 const CARD_PADDING = 14;
 const NESTED_RADIUS = concentric(CARD_RADIUS, CARD_PADDING);
-const CHIP_HEIGHT = 36;
-const CHIP_HIT_SLOP = { top: 4, bottom: 4, left: 4, right: 4 };
+const CHIP_HEIGHT = 44;
 
 export const SettingsSectionOcr: React.FC = () => {
-  const { colors, typography, spacing } = useTheme();
+  const { colors, typography, spacing, isDark } = useTheme();
   const { t, formatString } = useTranslation();
+  const subduedPrimaryText = isDark ? colors.textPrimary : colors.primary;
 
   const ocrAvailable = ocrService.available;
   const [ocrEnabled, setOcrEnabled] = useState(true);
@@ -186,7 +186,6 @@ export const SettingsSectionOcr: React.FC = () => {
                     key={code}
                     activeOpacity={0.7}
                     onPress={() => void handleToggleLanguage(code)}
-                    hitSlop={CHIP_HIT_SLOP}
                     accessibilityRole="button"
                     accessibilityState={{ selected: active }}
                     style={[
@@ -201,7 +200,7 @@ export const SettingsSectionOcr: React.FC = () => {
                       style={[
                         typography.caption1,
                         {
-                          color: active ? colors.primary : colors.textPrimary,
+                          color: active ? subduedPrimaryText : colors.textPrimary,
                           fontWeight: active ? '700' : '500',
                         },
                       ]}
@@ -275,10 +274,11 @@ const styles = StyleSheet.create({
     gap: 8,
   },
   langChip: {
-    height: CHIP_HEIGHT,
+    minHeight: CHIP_HEIGHT,
     ...capsule(CHIP_HEIGHT),
     borderWidth: hairline,
     paddingHorizontal: 14,
+    paddingVertical: 10,
     justifyContent: 'center',
     alignItems: 'center',
   },
