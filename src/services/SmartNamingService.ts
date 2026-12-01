@@ -147,16 +147,19 @@ export class SmartNamingService {
       return false;
     }
 
+    // Debate Guard (#187): Only auto-suggest tags on the first OCR pass of a newly scanned
+    // auto-titled document (before applySmartTitleIfAuto flips titleAuto = false), so
+    // user-deleted auto-tags never reappear on re-OCR after crop or rotation.
+    if (!existing.document.titleAuto) {
+      return false; // Title was already customized by the user or already auto-named
+    }
+
     if ((existing.document.tags ?? []).length === 0) {
       const customRules = await this.getCustomTagRules();
       const suggestedTags = suggestTagsFromOcr(ocrText, customRules);
       if (suggestedTags.length > 0) {
         await documentRepository.setTags(documentId, suggestedTags);
       }
-    }
-
-    if (!existing.document.titleAuto) {
-      return false; // Title was already customized by the user
     }
 
     let folderName: string | null = null;
@@ -166,7 +169,9 @@ export class SmartNamingService {
     }
 
     const template = await this.getTemplate();
-    const counter = await this.getNextCounter(existing.document.createdAt);
+    const counter = template.includes('{counter}')
+      ? await this.getNextCounter(existing.document.createdAt)
+      : 1;
     const smartTitle = formatSmartDocumentTitle(template, {
       timestampMs: existing.document.createdAt,
       folderName,

@@ -54,10 +54,37 @@ export function decideOnboardingMode(
   return compareSemver(seen, current) < 0 ? 'whats_new' : 'none';
 }
 
+export interface ColdLaunchOnboardingContext {
+  hasPendingUrl: boolean;
+  hasPendingQuickAction: boolean;
+}
+
 /**
  * Returns true ONLY when the OS permission has never been requested yet (`'undetermined'`).
  * Never triggers for `'granted'`, `'denied'`, or iOS 14+ `'limited'` photo library access.
  */
 export function shouldShowPermissionPrimer(status: PermissionStatusLike): boolean {
   return status === 'undetermined';
+}
+
+/**
+ * Suppresses cold-launch onboarding / "What's New" modal when the app was
+ * opened via an incoming file URL ("Open in ScanFlow") or a Home Screen Quick
+ * Action, preventing modal/navigation/scanner collisions on that launch.
+ */
+export function shouldSuppressOnboardingOnLaunch(ctx: ColdLaunchOnboardingContext): boolean {
+  return Boolean(ctx.hasPendingUrl || ctx.hasPendingQuickAction);
+}
+
+/**
+ * Combines cold-launch collision suppression with persisted version gating.
+ * Does NOT mark onboarding as seen when suppressed so normal launches still show it.
+ */
+export function decideColdLaunchOnboarding(
+  seenVersion: string | null | undefined,
+  ctx: ColdLaunchOnboardingContext,
+  currentVersion: string = CURRENT_ONBOARDING_VERSION
+): OnboardingPromptMode {
+  if (shouldSuppressOnboardingOnLaunch(ctx)) return 'none';
+  return decideOnboardingMode(seenVersion, currentVersion);
 }

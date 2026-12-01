@@ -23,6 +23,8 @@ import { quickActionService, type QuickActionItem } from '../src/services/QuickA
 import { monetizationService } from '../src/services/MonetizationService';
 import { setEntitlementMode } from '../src/entitlements';
 import { isSafeIncomingFileUrl } from '../src/security/pathGuard';
+import { imagePipeline } from '../src/services/ImagePipelineService';
+import { shouldSuppressOnboardingOnLaunch } from '../src/utils/onboardingState';
 import { safeError, safeWarn } from '../src/utils/safeLog';
 
 function QuickActionsHandler() {
@@ -132,14 +134,13 @@ function RootNavigation() {
   useEffect(() => {
     async function initApp() {
       try {
-        // Parallelize cold startup I/O (getDatabase, storage directory, monetization init)
+        // Parallelize cold startup I/O (getDatabase, storage directory, cache cleanup, monetization init)
         await Promise.all([
           getDatabase(),
           storageService.initStorageDirectory(),
+          storageService.clearCaches(),
           monetizationService.init(),
         ]);
-        // Exported PDFs/JPGs are deleted after sharing; clear leftover temp caches before URL handling
-        await storageService.clearCaches();
         setEntitlementMode(monetizationService.isProUnlocked() ? 'pro' : 'free');
         // Text recognition of new / changed pages in the background (installed app only)
         ocrService.start();
@@ -151,6 +152,30 @@ function RootNavigation() {
         void documentRepository.purgeExpiredTrash().catch((err) => {
           safeWarn('[ScanFlow] Purge trash error:', err);
         });
+        // Prune orphaned preview renders in background off the critical path
+        void (async () => {
+          try {
+            const db = await getDatabase();
+            const [pageRows, docRows] = await Promise.all([
+              db.getAllAsync<{ preview_uri: string | null }>(
+                'SELECT preview_uri FROM pages WHERE preview_uri IS NOT NULL'
+              ),
+              db.getAllAsync<{ thumbnail_uri: string | null }>(
+                'SELECT thumbnail_uri FROM documents WHERE thumbnail_uri IS NOT NULL'
+              ),
+            ]);
+            const activeUris = new Set<string>();
+            for (const row of pageRows) {
+              if (row.preview_uri) activeUris.add(row.preview_uri);
+            }
+            for (const row of docRows) {
+              if (row.thumbnail_uri) activeUris.add(row.thumbnail_uri);
+            }
+            await storageService.pruneOrphanRenders(activeUris);
+          } catch (err) {
+            safeWarn('[ScanFlow] Prune orphan renders error:', err);
+          }
+        })();
       }
     }
     initApp();
@@ -158,7 +183,15 @@ function RootNavigation() {
     const unsub = monetizationService.subscribe((isPro) => {
       setEntitlementMode(isPro ? 'pro' : 'free');
     });
-    return () => unsub();
+    const appStateSub = AppState.addEventListener('change', (state) => {
+      if (state === 'background') {
+        void imagePipeline.releaseMemory();
+      }
+    });
+    return () => {
+      unsub();
+      appStateSub.remove();
+    };
   }, []);
 
   const processIncomingUrl = useCallback(
@@ -225,13 +258,24 @@ function RootNavigation() {
     if (!isReady || isLocked || onboardingCheckedRef.current) return;
     onboardingCheckedRef.current = true;
     let active = true;
-    void loadOnboardingPromptMode().then((mode) => {
+    void (async () => {
+      const [initialUrl, mode] = await Promise.all([
+        Linking.getInitialURL().catch(() => null),
+        loadOnboardingPromptMode(),
+      ]);
       if (!active) return;
+      const hasPendingUrl =
+        Boolean(bufferedUrlRef.current) ||
+        Boolean(initialUrl && isSafeIncomingFileUrl(initialUrl));
+      const hasPendingQuickAction = Boolean(quickActionService.getInitial());
+      if (shouldSuppressOnboardingOnLaunch({ hasPendingUrl, hasPendingQuickAction })) {
+        return;
+      }
       if (mode !== 'none') {
         setOnboardingMode(mode);
         setOnboardingVisible(true);
       }
-    });
+    })();
     return () => {
       active = false;
     };
