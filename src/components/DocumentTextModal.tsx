@@ -32,15 +32,16 @@ export const DocumentTextModal: React.FC<DocumentTextModalProps> = ({ document, 
   // id of the document whose data is shown (spinner until the first load of a document)
   const [loadedFor, setLoadedFor] = useState<string | null>(null);
   const [copied, setCopied] = useState<string | null>(null);
-  const [filterQuery, setFilterQuery] = useState('');
+  const [filterState, setFilterState] = useState<{ docId: string | null; query: string }>({ docId: null, query: '' });
   const copiedTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
   const available = ocrService.available;
   const docId = document?.id ?? null;
   const loaded = docId !== null && loadedFor === docId;
+  const filterQuery = filterState.docId === docId ? filterState.query : '';
+  const setFilterQuery = (q: string) => setFilterState({ docId, query: q });
 
   // Load on mount; reload whenever a page of this document was recognized
   useEffect(() => {
-    setFilterQuery('');
     if (!docId) return;
     let active = true;
     const load = async () => {
@@ -468,16 +469,17 @@ const styles = StyleSheet.create({
   searchBar: {
     flexDirection: 'row',
     alignItems: 'center',
-    height: 40,
-    ...capsule(40),
+    minHeight: 44,
+    ...capsule(44),
     marginHorizontal: 16,
     marginTop: 12,
     paddingHorizontal: 12,
+    paddingVertical: 4,
     gap: 8,
   },
   searchInput: {
     flex: 1,
-    height: '100%',
+    minHeight: 36,
     fontSize: 15,
   },
   highlightToken: {

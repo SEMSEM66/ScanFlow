@@ -94,11 +94,16 @@ export default function DocumentDetailScreen() {
   // In-document OCR Find & Highlight
   const [isFindVisible, setIsFindVisible] = useState(initialHighlight.length > 0);
   const [findQuery, setFindQuery] = useState(initialHighlight);
-  const [pageOcrRecord, setPageOcrRecord] = useState<PageTextRecord | null>(null);
+  const [pageOcrState, setPageOcrState] = useState<{
+    pageId: string;
+    geometryKey: string;
+    annotationsKey: string;
+    record: PageTextRecord | null;
+  } | null>(null);
 
   // Per-page Undo/Redo history for filter / rotation / adjustments / pageFormat
   const undoStacksRef = useRef<Map<string, UndoStack<PageUndoSnapshot>>>(new Map());
-  const [, setUndoVersion] = useState(0);
+  const [undoFlags, setUndoFlags] = useState<Record<string, { canUndo: boolean; canRedo: boolean }>>({});
 
   // Modals
   const [isPageEditorVisible, setIsPageEditorVisible] = useState(false);
@@ -178,30 +183,46 @@ export default function DocumentDetailScreen() {
   );
 
   const currentPage = pages[currentPageIndex] || null;
-  const currentOcrKey = currentPage
+  const currentGeometryKey = currentPage
     ? ocrKey({ originalUri: currentPage.originalUri, corners: currentPage.corners, rotation: currentPage.rotation })
     : null;
+  const currentAnnotationsKey = currentPage ? JSON.stringify(currentPage.annotations ?? []) : '';
   const previewKey = currentPage ? imagePipeline.previewKey(currentPage) : null;
   const isPreviewCurrent = !!currentPage && currentPage.renderKey === previewKey && currentPage.previewUri !== currentPage.originalUri;
 
-  // Load redaction-scrubbed OCR lines for the active page whenever Find is active or page/annotations/key change
+  // Load redaction-scrubbed OCR lines for the active page whenever page, geometry, or annotations change
   useEffect(() => {
-    if (!document || !currentPage) {
-      setPageOcrRecord(null);
-      return;
-    }
+    const docId = document?.id ?? null;
+    if (!docId || !currentPage || !currentGeometryKey) return;
     let active = true;
+    const targetPage = currentPage;
+    const geomKey = currentGeometryKey;
+    const annKey = currentAnnotationsKey;
     const loadPageOcr = async () => {
       try {
-        const map = await ocrService.textForDocument(document.id, [currentPage]);
-        if (active) setPageOcrRecord(map.get(currentPage.id) ?? null);
+        const map = await ocrService.textForDocument(docId, [targetPage]);
+        if (active) {
+          setPageOcrState({
+            pageId: targetPage.id,
+            geometryKey: geomKey,
+            annotationsKey: annKey,
+            record: map.get(targetPage.id) ?? null,
+          });
+        }
       } catch {
-        if (active) setPageOcrRecord(null);
+        if (active) {
+          setPageOcrState({
+            pageId: targetPage.id,
+            geometryKey: geomKey,
+            annotationsKey: annKey,
+            record: null,
+          });
+        }
       }
     };
     void loadPageOcr();
     const unsubscribe = ocrService.subscribe((e) => {
-      if (e.type === 'page' && e.documentId === document.id && e.ok) {
+      if (e.type === 'page' && e.documentId === docId && e.ok) {
         void loadPageOcr();
       }
     });
@@ -209,15 +230,21 @@ export default function DocumentDetailScreen() {
       active = false;
       unsubscribe();
     };
-  }, [document?.id, currentPage?.id, currentOcrKey, currentPage?.annotations]);
+  }, [document, currentPage, currentGeometryKey, currentAnnotationsKey]);
 
   const highlightBoxes = useMemo(() => {
-    if (!currentPage || !currentOcrKey || !pageOcrRecord) return [];
-    if (pageOcrRecord.pageId !== currentPage.id || pageOcrRecord.key !== currentOcrKey) return [];
+    if (!currentPage || !currentGeometryKey || !pageOcrState || !pageOcrState.record) return [];
+    if (
+      pageOcrState.pageId !== currentPage.id ||
+      pageOcrState.geometryKey !== currentGeometryKey ||
+      pageOcrState.annotationsKey !== currentAnnotationsKey
+    ) {
+      return [];
+    }
     const q = findQuery.trim();
     if (!q) return [];
-    return findMatchingWordBoxes(pageOcrRecord.lines, q);
-  }, [currentPage, currentOcrKey, pageOcrRecord, findQuery]);
+    return findMatchingWordBoxes(pageOcrState.record.lines, q);
+  }, [currentPage, currentGeometryKey, currentAnnotationsKey, pageOcrState, findQuery]);
 
   // Render the current page preview + filter thumbnails first (with background OCR paused),
   // then kick OCR and render the remaining pages in the background.
@@ -284,9 +311,16 @@ export default function DocumentDetailScreen() {
     return stack;
   }, []);
 
-  const currentUndoStack = currentPage ? undoStacksRef.current.get(currentPage.id) ?? null : null;
-  const canUndo = currentUndoStack?.canUndo ?? false;
-  const canRedo = currentUndoStack?.canRedo ?? false;
+  const syncUndoFlags = useCallback((pageId: string, stack: UndoStack<PageUndoSnapshot>) => {
+    setUndoFlags((prev) => ({
+      ...prev,
+      [pageId]: { canUndo: stack.canUndo, canRedo: stack.canRedo },
+    }));
+  }, []);
+
+  const currentUndoFlags = currentPage ? undoFlags[currentPage.id] : undefined;
+  const canUndo = currentUndoFlags?.canUndo ?? false;
+  const canRedo = currentUndoFlags?.canRedo ?? false;
 
   const updateCurrent = async (
     patch: Partial<Pick<DocumentPage, 'filter' | 'rotation' | 'adjustments' | 'pageFormat'>>
@@ -295,7 +329,7 @@ export default function DocumentDetailScreen() {
     const stack = getUndoStack(currentPage);
     const next = { ...currentPage, ...patch };
     stack.push(snapshotOf(next));
-    setUndoVersion((v) => v + 1);
+    syncUndoFlags(currentPage.id, stack);
     replacePage(next);
     await documentRepository.updatePage(currentPage.id, patch);
   };
@@ -307,7 +341,7 @@ export default function DocumentDetailScreen() {
     const prevSnapshot = stack.undo();
     if (!prevSnapshot) return;
     const rotationChanged = prevSnapshot.rotation !== currentPage.rotation;
-    setUndoVersion((v) => v + 1);
+    syncUndoFlags(currentPage.id, stack);
     replacePage({ ...currentPage, ...prevSnapshot });
     await documentRepository.updatePage(currentPage.id, prevSnapshot);
     if (rotationChanged) ocrService.kick();
@@ -320,7 +354,7 @@ export default function DocumentDetailScreen() {
     const nextSnapshot = stack.redo();
     if (!nextSnapshot) return;
     const rotationChanged = nextSnapshot.rotation !== currentPage.rotation;
-    setUndoVersion((v) => v + 1);
+    syncUndoFlags(currentPage.id, stack);
     replacePage({ ...currentPage, ...nextSnapshot });
     await documentRepository.updatePage(currentPage.id, nextSnapshot);
     if (rotationChanged) ocrService.kick();
@@ -666,7 +700,7 @@ export default function DocumentDetailScreen() {
           {findQuery.length > 0 ? (
             <TouchableOpacity
               onPress={() => setFindQuery('')}
-              hitSlop={{ top: 10, bottom: 10, left: 8, right: 8 }}
+              hitSlop={{ top: 14, bottom: 14, left: 14, right: 14 }}
               accessibilityRole="button"
               accessibilityLabel={t.common.reset}
             >
@@ -1003,8 +1037,8 @@ const styles = StyleSheet.create({
     fontSize: 15,
   },
   findCloseButton: {
-    minWidth: 32,
-    minHeight: 32,
+    minWidth: 44,
+    minHeight: 44,
     alignItems: 'center',
     justifyContent: 'center',
   },
