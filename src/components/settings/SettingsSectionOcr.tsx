@@ -14,12 +14,6 @@ import { capsule, concentric, corner, hairline, radius, useTheme } from '../../t
 import { useTranslation } from '../../i18n';
 import { ocrService, type OcrStats } from '../../services';
 
-interface OcrLanguageApi {
-  getSupportedLanguages?: () => Promise<string[]>;
-  getLanguages?: () => Promise<string[]>;
-  setLanguages?: (langs: string[]) => Promise<string[]>;
-}
-
 const LANGUAGE_LABELS: Record<string, string> = {
   'de-DE': 'Deutsch',
   'en-US': 'English',
@@ -59,15 +53,10 @@ export const SettingsSectionOcr: React.FC = () => {
       setOcrStats(stats);
       setOcrRunning(ocrService.isRunning);
 
-      const langApi = ocrService as OcrLanguageApi;
-      if (
-        ocrAvailable &&
-        typeof langApi.getSupportedLanguages === 'function' &&
-        typeof langApi.getLanguages === 'function'
-      ) {
+      if (ocrAvailable) {
         const [supported, active] = await Promise.all([
-          langApi.getSupportedLanguages(),
-          langApi.getLanguages(),
+          ocrService.getSupportedLanguages(),
+          ocrService.getLanguages(),
         ]);
         setSupportedLanguages(supported);
         setSelectedLanguages(active);
@@ -118,9 +107,6 @@ export const SettingsSectionOcr: React.FC = () => {
   };
 
   const handleToggleLanguage = async (code: string) => {
-    const langApi = ocrService as OcrLanguageApi;
-    if (typeof langApi.setLanguages !== 'function') return;
-
     const isSelected = selectedLanguages.includes(code);
     if (isSelected && selectedLanguages.length <= 1) {
       Alert.alert(t.settings.ocrLanguagesTitle, t.settings.ocrLanguagesAtLeastOne);
@@ -132,7 +118,7 @@ export const SettingsSectionOcr: React.FC = () => {
       : [...selectedLanguages, code];
     setSelectedLanguages(next);
     try {
-      const saved = await langApi.setLanguages(next);
+      const saved = await ocrService.setLanguages(next);
       setSelectedLanguages(saved);
     } catch (err) {
       console.warn('[Settings] Saving OCR languages failed:', err);
@@ -149,12 +135,10 @@ export const SettingsSectionOcr: React.FC = () => {
     return formatString(ocrRunning ? t.ocr.statusRunning : t.ocr.statusDone, counts);
   })();
 
-  const langApi = ocrService as OcrLanguageApi;
   const showLanguagePicker =
     ocrAvailable &&
     ocrEnabled &&
-    supportedLanguages.length > 0 &&
-    typeof langApi.setLanguages === 'function';
+    supportedLanguages.length > 0;
 
   return (
     <>
