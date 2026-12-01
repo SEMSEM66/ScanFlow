@@ -87,10 +87,16 @@ Designed as a clean, ad-free alternative to apps like CamScanner, ScanFlow proce
 
 ### Phase V2 – Compliance, Legal & Store Package (v2.0.0, M6 & M7)
 - **📋 Apple Privacy Manifest (`PrivacyInfo.xcprivacy`):** full compliance with Apple's spring 2024 privacy mandate (`NSPrivacyTracking: false`, zero tracking domains, zero collected data types, and documented required reason API codes).
-- **🔒 Zero-Network Quality Gate:** automated CI quality gate (`npm run check:network`) verifying 0 network calls and 0 telemetry SDKs across all 122 application source files.
+- **🔒 Zero-Network Quality Gate:** automated CI quality gate (`npm run check:network`) verifying 0 network calls and 0 telemetry SDKs across all application source files.
 - **⚖️ In-App Legal Readers:** native offline viewers for Privacy Policy, Terms of Service (EULA), and Open Source Licenses under *Einstellungen → Über*.
 - **📦 Complete Store Submission Package (`docs/store/`):** localized German and English metadata, descriptions, keywords, review notes, age rating declaration (4+), and EAR Category 5 exemption documentation for `ITSAppUsesNonExemptEncryption = false`.
 - **🚀 Dual Distribution Guide (`docs/RELEASING.md`):** step-by-step instructions for publishing via EAS Build + EAS Submit (primary) or signed GitHub Actions macOS runner.
+
+### Continuous Improvement (v2.1.0, `swarm/integration` Round 1)
+- **🛡️ Security & Sandbox Hardening:** `pathGuard.ts` traversal/`%2e%2e`/`#fragment`/empty-root fail-closed checks, `safeLog.ts` G1 log redaction, App Lock guards on Quick Actions and incoming URLs, owner auth on sensitive Settings changes, and Keychain v3 migration (`verified by tests`; device checks `UNVERIFIED (needs iPhone)`).
+- **🖍️ Irreversible Redaction & DACH Invoice Extraction:** `'redaction'` annotation (`RENDER_VERSION = 3`) with opaque pixel burn-in + geometric OCR scrubbing (`src/ocr/redaction.ts`) across PDF/DOCX/clipboard, plus Mod-97 IBAN/amount/date invoice field extraction (`src/utils/invoiceExtractor.ts`, Pro `ocr_search`).
+- **📧 Mail-Size PDF Presets, Page Ranges & Expanded Formats:** `≤ 2 MB` / `≤ 5 MB` / `≤ 10 MB` export budgets, page-range export, pre-share editable filenames, A5/A3/Legal page formats, modularized `src/imaging/edge/` (-28% to -37% edge-detection latency), and ID-card DACH purpose watermark presets (`verified by tests`; device flows `UNVERIFIED (needs iPhone)`).
+- **💾 Backup Manifest v2 & WCAG AA Contrast:** trash- and OCR-preserving restore with atomic rollback, per-document async page-mutation mutex, calibrated Light/Dark WCAG AA tokens (`>= 4.5:1`), 44 pt hit targets, and `427 passed, 0 skipped across 45/45 suites` (`npm test`).
 
 See [`docs/ARCHITECTURE.md`](docs/ARCHITECTURE.md) for the scan flow, the pipeline, the app lock, the text recognition, the PDF toolkit and the native sheets, and [`docs/ROADMAP.md`](docs/ROADMAP.md) for the phases.
 
@@ -196,14 +202,14 @@ ScanFlow/
 │   ├── db/                   # SQLite schema, migrations (user_version v1–v5), client
 │   ├── docx/                 # Pure TS: Word document generation (.docx) from OCR text
 │   ├── entitlements/         # Pure TS: feature gating & StoreKit 2 entitlement model
-│   ├── imaging/              # Pure TS imaging: geometry, detection, filters, SkSL shaders, renderer, PDF, annotations
-│   ├── ocr/                  # Pure TS OCR: text/search helpers, Vision conversion, PDF text layer, queue
-│   ├── security/             # Pure TS: SHA-256/PBKDF2, PIN records, attempt limit, lock policy
+│   ├── imaging/              # Pure TS imaging: geometry, edge/ (4-stage detection), filters, SkSL shaders, renderer, PDF, annotations
+│   ├── ocr/                  # Pure TS OCR: text/search helpers, redaction scrubbing, Vision conversion, PDF text layer, queue
+│   ├── security/             # Pure TS: SHA-256/PBKDF2, PIN records, attempt limit, lock policy, pathGuard
 │   ├── services/             # Repositories, storage, image pipeline, render, export, auth, privacy, backup, monetization
 │   ├── theme/                # Design tokens, corner tokens, WCAG AA colors & theme context
 │   ├── tools/                # Pure TS: barcode / EPC QR parser, smart naming templates
 │   ├── types/                # TypeScript domain types
-│   ├── utils/                # General helpers (haptics, platform detection)
+│   ├── utils/                # General helpers (haptics, safeLog, invoiceExtractor, undoStack, backupManifest)
 │   └── i18n/                 # Translations (German & English)
 ├── modules/scanflow-ocr/     # Local Expo module (Swift): Apple Vision + PDFKit + StoreKit 2 (IPA build only)
 ├── __tests__/                # Jest tests (+ helpers for headless Skia & synthetic photos)

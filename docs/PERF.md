@@ -93,3 +93,18 @@ Measured on Node v24 `DatabaseSync` with real schema, indexes, realistic German 
 - **Native Pods & Local Modules**:
   - Local module: `modules/scanflow-ocr` (Swift: Apple Vision OCR + PDFKit rasterization + StoreKit 2 native bridge)
   - Expo native pods: `ExpoSQLite`, `ExpoCamera`, `ExpoFileSystem`, `ExpoPrint`, `ExpoSecureStore`, `ExpoSharing`, `ExpoLocalAuthentication`, `ExpoHaptics`, `ExpoQuickActions`, `ExpoStoreReview`, `ExpoSymbols`.
+
+---
+
+## 6. Round 1 Measured Gains (`swarm/integration @ abd1af4`)
+
+- **Edge Detection (`r1-edge-formats`, `src/imaging/edge/*`):**
+  - Replaced 960 per-frame array allocations and `Float64Array.from().sort()` calls in `evalSide`/`percentile` with per-call reusable scratch `Float32Array`s (`<= 1e-6` quad parity, `verified by tests` in `__tests__/edgeDetection.test.ts` and `__tests__/edgeStages.test.ts`).
+  - Measured on same machine via `node tools/bench/run-benchmarks.mjs --edge` (verified by `@verifier-2` in `#77`):
+    - Downscaled input (`300 × 400`): **126.98 ms → 90.94 ms** (**-28.4%**)
+    - Full frame (`600 × 800`): **86.21 ms → 54.29 ms** (**-37.0%**)
+- **Search & List Responsiveness (`r1-design-ui`, `r1-backup-repo`):**
+  - Added 150 ms trailing typing-only debounce on search inputs (while keeping `useFocusEffect` reload and empty-query reset at 0 ms), eliminating redundant SQLite scans during typing (`UNVERIFIED (needs iPhone)` for frame-rate feel).
+  - Wrapped `DocumentCard` in `React.memo` and tuned `FlatList` (`windowSize={7}`, `maxToRenderPerBatch={8}`) without fixed `getItemLayout` (dynamic card height preserved).
+  - `DocumentRepository.clonePages` skips redundant `previewUri` copies on merge/duplicate/extract, cutting file copies by ~33% (`verified by tests` in `__tests__/documentRepository.test.ts`).
+  - Note: Parallel startup I/O (`PERF-2`) remains queued/in-progress; `clearCaches()` and `purgeExpiredTrash()` still run in `app/_layout.tsx` startup sequence.

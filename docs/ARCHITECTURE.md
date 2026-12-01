@@ -44,7 +44,8 @@ src/imaging/            Pure, framework-free TypeScript (testable in Node)
   shaders.ts            SkSL: WARP_SKSL (perspective), ENHANCE_SKSL (normalize/clean/sharpen/mode)
   renderer.ts           PageRenderer – Skia API injected (app: RN Skia, tests: CanvasKit)
   pdf.ts                buildPdf() with pdf-lib, metadata, watermark, invisible OCR text layer
-  pageState.ts          RENDER_VERSION, (de)serialisation of page state, renderKey()
+  pageState.ts          RENDER_VERSION (3), (de)serialisation of page state, renderKey()
+  edge/                 4-stage pure TS edge detection (planes, hough, scoring, quadSearch) behind edgeDetection.ts
 
 src/services/
   ImagePipelineService.ts  File IO + Skia + serial job queue + render cache (bridge app ↔ imaging)
@@ -67,11 +68,12 @@ app/sheets/                          Native form sheet routes: adjust, export, m
 app/(tabs)/_layout.tsx               Native tab bar and per-tab native stacks
 app/search.tsx                       All-folder title / recognized-text search
 
-src/security/           Pure TypeScript: SHA-256/PBKDF2, PIN records, attempt limit, lock policy (see §8)
+src/security/           Pure TypeScript: SHA-256/PBKDF2, PIN records, attempt limit, lock policy, pathGuard.ts (see §8, §18)
 
 src/ocr/                Pure TypeScript OCR core (see §9)
   types.ts              OcrBox / OcrWord / OcrLine (normalized, origin top-left), PageTextRecord
   text.ts               ocrKey(), reading order, plain text, search normalization, snippets, storage format
+  redaction.ts          Geometric SAT OCR text scrubbing for redaction boxes
   vision.ts             Native Vision result → OcrLine[] (y flip, cleanup, word-box plausibility)
   pdfTextLayer.ts       Invisible text (render mode 3) per word for buildPdf()
   scheduler.ts          Background queue (order, retries, pause/hold), dependencies injected
@@ -117,9 +119,10 @@ export (from ORIGINAL at chosen DPI: 150 / 200 / 300) → JPEG → pdf-lib page
 ```
 
 - **Render key:** `renderKey(page)` = FNV-1a hash of RENDER_VERSION + source
-  URI + corners + rotation + filter + adjustments + page format + annotations (v1.10.0,
-  `RENDER_VERSION = 2`). A preview is only re-rendered if the key changed; a finished
-  render is only stored if the page still has the same key (no races with fast edits).
+  URI + corners + rotation + filter + adjustments + page format + annotations (`RENDER_VERSION = 3`
+  since Round 1 for `'redaction'` annotations). A preview is
+  only re-rendered if the key changed; a finished render is only stored if the
+  page still has the same key (no races with fast edits).
 - **Memory:** one serial queue in `ImagePipelineService`, at most 2 decoded
   images cached (LRU). The renderer keeps only source, one intermediate and
   the output surface alive. Export renders page by page and releases each
@@ -739,3 +742,21 @@ All native functions live in the single local Expo module `modules/scanflow-ocr`
 - Text recognition, PDF import rasterization, and PDF password encryption in
   Expo Go (require the native `modules/scanflow-ocr` module in the IPA build).
 - Deferred Phase V2 P2 spikes (App Intents / Siri Shortcuts, WidgetKit Lock Screen Widget, Share Extension — deferred to v2.1 per `docs/spikes/`).
+
+---
+
+## 18. Round 1 Hardening & Pipeline Enhancements (v2.1.0, `swarm/integration`)
+
+- **Security & Path Guard (`src/security/pathGuard.ts`, `src/utils/safeLog.ts`, `AuthService.ts` Keychain v3):**
+  - `pathGuard.ts` validates stored and incoming URLs/paths against traversal (`..`), `%2e%2e`, `#fragment` suffixes, control characters, and empty `documentDirectory`/`cacheDirectory` roots (fail-closed).
+  - `safeLog.ts` strips file paths, document titles, and secrets before logging (G1).
+  - Keychain items migrated to `KEYCHAIN_VERSION = '3'` (`CONFIG_OPTS` = `AFTER_FIRST_UNLOCK_THIS_DEVICE_ONLY` for config flags; `SECRET_OPTS` = `WHEN_UNLOCKED_THIS_DEVICE_ONLY` for secrets/PIN attempts). Sensitive Settings actions (`lockTimeout` increase, disabling `hidePreview`/`screenCaptureProtection`, backup/restore) require `authenticateOwner` when App Lock is active. `devMockPro` is strictly restricted to `__DEV__ && !isStoreKitAvailable`.
+- **Irreversible Redaction & DACH Invoice Extraction (`src/ocr/redaction.ts`, `src/utils/invoiceExtractor.ts`):**
+  - `'redaction'` annotation (`RENDER_VERSION = 3`) burns solid `#000000` (`SrcOver`, +1.5 px halo expansion) into rendered exports while leaving `original_uri` untouched (G3). `redactOcrLines()` scrubs overlapping OCR words before PDF text layer, DOCX, and clipboard export (`verified by tests` in `__tests__/redaction.test.ts`).
+  - `invoiceExtractor.ts` extracts IBAN (Mod-97), EUR totals, due/invoice dates, and invoice numbers deterministically offline (Pro `ocr_search`).
+- **Modular Edge Detection (`src/imaging/edge/{planes,hough,scoring,quadSearch}.ts`):**
+  - Split 1,090-line `edgeDetection.ts` into 4 pure stages with per-call scratch typed arrays, eliminating 960 per-frame allocations/sorts while preserving `<= 1e-6` quad parity (`verified by tests`).
+- **Backup Manifest v2 & Transactional Repository (`src/utils/backupManifest.ts`, `BackupService.ts`, `DocumentRepository.ts`):**
+  - `BACKUP_MANIFEST_VERSION = 2` (v1 backward-compatible) preserves trashed documents and recomputes `ocrKey` on restore.
+  - `DocumentRepository` uses a per-`documentId` async mutex for page mutations + `waitForPageWrites(pageId)`, runs `DELETE` inside `db.withTransactionAsync` before disk unlinks, and skips redundant `previewUri` copies in `clonePages`.
+- **Verification Baseline (`swarm/integration @ abd1af4`):** `tsc`, `lint`, `check:corners`, `check:network`, and `npm test` (`427 passed, 0 skipped across 45/45 suites`) all pass; on-device flows remain `UNVERIFIED (needs iPhone)`.

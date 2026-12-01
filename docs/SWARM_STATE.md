@@ -4,28 +4,26 @@ Resume file: read this, `docs/SWARM_CHARTER.md` and `AGENTS.md` first.
 
 ## Status
 - **Round 0 (Baseline & Swarm Initialization): COMPLETED and INTEGRATED** (`swarm/integration @ 5c307d8`).
-- **Round 1 (Core Hardening, Pipeline & Polish): IN PROGRESS.**
-- Base commit for Round 1: `5c307d8`. Target version: `2.1.0`.
+- **Round 1 (Core Hardening, Pipeline & Polish): COMPLETED and INTEGRATED** (`swarm/integration @ abd1af4` — 45/45 suites, 427/427 tests, 0 skipped; +179 tests).
+- **Round 2 (OCR Languages, Search/Highlight, Modular Settings & A11y/Word Tables): IN PROGRESS.**
+- Base commit for Round 2: `abd1af4`. Target version: `2.1.0`.
 
-## Active Branches & Ownership (Round 1)
-- `swarm/r1-sec-sandbox` (`@r1-sec-sandbox`): PathGuard traversal/fragment hardening, safe logging, owner auth on sensitive settings, QR authority & Unicode BiDi spoofing defense (`SEC-1..3`, `SEC-5`, `IOS-6`, `QA-2`).
-- `swarm/r1-backup-repo` (`@r1-backup-repo`): Backup manifest v2, atomic restore rollback, OCR preservation on restore, per-document async mutex, transactional page mutations (`SKEP-1/2/5`, `SEC-4`, `QA-1/4`, `PERF-6`, `PROD-5`).
-- `swarm/r1-redaction-ocr` (`@r1-redaction-ocr`): Irreversible pixel burn-in redaction + geometric OCR text scrubbing across PDF/DOCX/copy, DACH structured invoice extraction (`IMG-2`, `PROD-1`, `PROD-4`).
-- `swarm/r1-export-pdf` (`@r1-export-pdf`): Mail-size target presets (≤2MB, ≤5MB), page-range export, pre-share custom filename, Unicode ligature CMap fix (`PROD-3`, `IMG-3`, `IMG-6`, `QA-7`).
-- `swarm/r1-qr-ausweis` (`@r1-qr-ausweis`): ID-card German purpose watermark chips, live preview, CAN/ID field privacy redaction, modal dismissal handoff, KeyboardAvoidingView (`PROD-5`, `IOS-2/4`, `SKEP-4`).
-- `swarm/r1-edge-formats` (`@perf`): Edge detection modularization into 4 pure stages, zero-alloc typed buffers, expanded formats (A5, A3, Legal), safe alert dismissal (`IMG-4/7`, `PERF-5`, `IOS-1`, `SKEP-3`, `PROD-2`).
-- `swarm/r1-design-ui` (`@r1-design-ui`): WCAG AA contrast token calibration, 44pt touch targets, DACH German typographic polish, pluralization (`DES-1..4`, `QA-5`).
-- `swarm/r1-backlog` (`@scribe`): Backlog ranking, Round 1 decision log & state tracking, Store & legal compliance sync (`docs/SWARM_BACKLOG.md`, `docs/DECISIONS.md`, `docs/store/*`, `docs/NEEDS_USER.md`).
+## Active Branches & Ownership (Round 2)
+- `swarm/r1-reflect` (`@scribe`): Round 1 reflection doc sync (`CHANGELOG.md`, `ROADMAP.md`, `ARCHITECTURE.md`, `README.md`, `PERF.md`, `DESIGN_REVIEW.md`, `DEVICE_TEST_QUEUE.md`, `SWARM_BACKLOG.md`, `SWARM_STATE.md`).
+- `swarm/r2-ocr-langs` (`@r2-ocr-langs`): Configurable Vision OCR languages (`ocrKey` v1 compat), pure `blankAndOrientation.ts` hints, deterministic smart keyword tagging (`IMG-5`, `PROD-6`).
+- `swarm/r2-search-highlight` (`@r2-search-highlight`): In-document OCR word highlight overlay, `UndoStack` wiring in document editor, search filter chips & clearable local recent searches (`PROD-2`, `PROD-7`).
+- `swarm/r2-settings-backup-ux` (`@r2-settings-backup-ux`): Modular Settings split (`<500` lines), storage breakdown, last-backup badge, restore confirmation alert, OCR language picker (`QA-6`, `PROD-5`, `IMG-5`).
+- `swarm/r2-a11y-perf-qa` (`@r2-a11y-perf-qa`): Lock-guarded VoiceOver announcements, shared Reduce-Motion (`PinPad`), and Word `.docx` `<w:tbl>` table reconstruction (`IOS-5`, `DES-5` core, `Seed #13`).
 
 ## Verification & Integration Flow
-- `@verifier` audits: `r1-sec-sandbox`, `r1-backup-repo`, `r1-redaction-ocr`, `r1-export-pdf`.
-- `@verifier-2` audits: `r1-qr-ausweis`, `r1-edge-formats`, `r1-design-ui`, `r1-backlog`.
-- `@integrator` merges verified branches into `swarm/integration`, runs fast gates after each merge, and executes full 5 Definition-of-Green gates upon completion.
+- `@verifier` audits: `swarm/r2-ocr-langs`, `swarm/r2-search-highlight`.
+- `@verifier-2` audits: `swarm/r1-reflect`, `swarm/r2-settings-backup-ux`, `swarm/r2-a11y-perf-qa`.
+- `@integrator` merges verified Round 2 branches into `swarm/integration` (resolving `src/i18n/{de,en}.ts` blocks cleanly and removing temporary `ocrService` casts in `SettingsSectionOcr.tsx`), runs all 5 gates (`tsc`, `lint`, `check:corners`, `check:network`, full `npm test`), and posts `ROUND-2 INTEGRATED`.
 
 ## Next Actions
-1. Workers complete feature branches and post `[done]` to their assigned verifier.
-2. Verifiers test and verify branches independently and hand off to `@integrator`.
-3. Integrator lands Round 1 on `swarm/integration` and posts `ROUND-1 INTEGRATED`.
+1. `@verifier-2` audits `swarm/r1-reflect` and Round 2 branches (`r2-settings-backup-ux`, `r2-a11y-perf-qa`).
+2. `@verifier` audits Round 2 branches (`r2-ocr-langs`, `r2-search-highlight`).
+3. `@integrator` merges all 5 branches into `swarm/integration`, runs full 5 gates, and hands back to `@coordinator` for Round 2 reflection / Round 3.
 
 ## Resume Instructions
 1. Check active branches: `git branch --list "swarm/*"` and `git log --oneline swarm/integration -10`.
