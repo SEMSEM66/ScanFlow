@@ -570,7 +570,7 @@ Requested by the user after STOP C: the dark background of *Anpassen* slid up to
 
 ### 📌 Next Steps (Session Handoff for Fresh Agents)
 - **Released:** `v2.0.0` (commit `882383e`) was merged into `main` and released on 2026-11-06. The earlier `feat/m6-compliance-store` merge is **done**; nothing is pending there.
-- **Active work:** autonomous continuous improvement (Swarm program, see `docs/SWARM_CHARTER.md`) on branch `swarm/integration` at version `2.1.0`. Status and resume instructions: `docs/SWARM_STATE.md`; backlog: `docs/SWARM_BACKLOG.md`.
-- **Baseline of `main` (v2.0.0, measured by the user on a clean clone):** `tsc`, `lint`, `check:corners`, `check:network` and `npm test` all pass (28 suites + 1 skipped, 248 tests + 1 skipped).
+- **Active work:** autonomous continuous improvement (Swarm program, see `docs/SWARM_CHARTER.md`) on branch `swarm/integration` at version `2.1.0`. Round 1 (`swarm/integration @ abd1af4`) is **integrated and green** (`427 passed, 0 skipped across 45/45 suites`); Round 2 is in progress. Status and resume instructions: `docs/SWARM_STATE.md`; backlog: `docs/SWARM_BACKLOG.md`.
+- **Baseline of `main` (v2.0.0):** `tsc`, `lint`, `check:corners`, `check:network` and `npm test` all pass (28 suites + 1 skipped, 248 tests + 1 skipped). Round 1 (`abd1af4`) increased coverage to 45/45 suites, 427/427 tests (0 skipped).
 - **Device checks:** all STOP gates above remain **unconfirmed** (never tested on a physical iPhone). Swarm-era device checks are collected in `docs/DEVICE_TEST_QUEUE.md`; things only the user can do are in `docs/NEEDS_USER.md`.
 - **Never merged by agents:** `main` is only updated by the user. Agents never run `git push` (`AGENTS.md` §12).

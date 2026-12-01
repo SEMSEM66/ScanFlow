@@ -6,9 +6,70 @@ Replaces the old "STOP" gates for the Swarm program. Each item is one thing to t
 Grouped by feature. Per item:
 - **N. Title**
   - Where: Expo Go or sideloaded IPA (native features such as OCR, PDFKit and purchases only work in the IPA)
-  - Steps: plain language, German UI labels in quotes, e.g. "Dokumente" -> "Exportieren"
+  - Steps: plain language, German UI labels in quotes, e.g. `"Dokumente"` -> `"Exportieren"`
   - Expected: what you should see
   - Result: `UNVERIFIED (needs iPhone)` -> change to OK / Problem + short note
 
-## Queue
-_No items yet._
+---
+
+## Queue (Round 1 — `swarm/integration @ abd1af4`)
+
+### Sicherheit & App-Sperre (`r1-sec-sandbox`, `r1-design-ui`)
+- [ ] **1. App-Sperre bei Quick Actions und "Öffnen mit ScanFlow"**
+  - Where: Sideloaded IPA (Quick Actions + URL-Import)
+  - Steps: In `"Einstellungen"` die App-Sperre mit PIN (4- oder 6-stellig) aktivieren. App komplett schließen. Lange auf das ScanFlow-Icon tippen -> `"Dokument scannen"` wählen (oder in der Dateien-App eine PDF -> `"Teilen"` -> `"ScanFlow"`). Danach entsperren.
+  - Expected: Zuerst erscheint der PIN-/Face-ID-Sperrbildschirm; erst nach erfolgreichem Entsperren öffnet sich der Scanner bzw. wird die Datei importiert. Bei erneutem Sperren und Entsperren startet die alte Aktion nicht ein zweites Mal.
+  - Result: `UNVERIFIED (needs iPhone)`
+- [ ] **2. Eigentümer-Prüfung bei sensiblen Einstellungen**
+  - Where: Expo Go oder IPA
+  - Steps: App-Sperre aktivieren. In `"Einstellungen"` versuchen, das Sperr-Zeitlimit zu erhöhen, `"App-Vorschau verbergen"` / `"Screenshot-Schutz"` auszuschalten oder `"Backup erstellen"` / `"Backup wiederherstellen"` zu tippen.
+  - Expected: Vor jeder dieser Änderungen fragt ScanFlow nach Face ID / Touch ID oder dem ScanFlow-PIN. Im Release-Build ohne Xcode-Dev-Modus gibt es keinen `"Dev Pro Mock"`-Schalter.
+  - Result: `UNVERIFIED (needs iPhone)`
+
+### Schwärzung, Rechnungen & OCR (`r1-redaction-ocr`)
+- [ ] **3. Irreversible Schwärzung im PDF, Word & Text-Export**
+  - Where: Sideloaded IPA (für OCR-Textprüfung)
+  - Steps: Ein Dokument mit Text öffnen -> `"Markieren & Unterschrift"` -> `"Schwärzen"` wählen und ein Wort (z. B. eine IBAN) überdecken -> `"Fertig"`. Danach als PDF exportieren, in der Dateien-App öffnen und versuchen, an der geschwärzten Stelle Text zu markieren/kopieren. Auch `"Text anzeigen"` -> `"Text kopieren"` prüfen.
+  - Expected: Die geschwärzte Stelle ist im PDF tiefschwarz abgedeckt und enthält keinen auswählbaren/kopierbaren unsichtbaren Text darunter; auch im `"Text anzeigen"`-Dialog fehlt das geschwärzte Wort, während das Originalfoto in der App nicht zerstört wird.
+  - Result: `UNVERIFIED (needs iPhone)`
+- [ ] **4. DACH-Rechnungsfelder extrahieren**
+  - Where: Sideloaded IPA (Pro / OCR)
+  - Steps: Eine deutsche Rechnung mit IBAN, Betrag und Datum scannen, kurz warten bis OCR fertig ist -> `"Text anzeigen"` öffnen.
+  - Expected: Erkannte Felder (IBAN mit gültiger Prüfsumme, Betrag in EUR, Rechnungs-/Fälligkeitsdatum, Rechnungsnummer) lassen sich einzeln antippen und kopieren.
+  - Result: `UNVERIFIED (needs iPhone)`
+
+### Export, Mail-Größe, Seitenbereich & Formate (`r1-export-pdf`, `r1-edge-formats`)
+- [ ] **5. Mail-Größen-Presets, Seitenbereich & Dateiname beim Export**
+  - Where: Expo Go oder IPA
+  - Steps: Ein mehrseitiges Dokument öffnen -> `"Exportieren"` -> Dateinamen im Eingabefeld ändern -> Bereich `"Seiten"` (z. B. `1-2`) wählen -> E-Mail-Preset `"≤ 5 MB"` oder `"≤ 2 MB"` antippen -> `"Teilen"`.
+  - Expected: Tastatur verdeckt das Eingabefeld nicht; die geteilte PDF-Datei trägt den gewünschten Namen, enthält nur die gewählten Seiten und unterschreitet das gewählte MB-Limit.
+  - Result: `UNVERIFIED (needs iPhone)`
+- [ ] **6. Neue Seitenformate (A5, A3, Legal) & Suche-Sprung zur Trefferseite**
+  - Where: Expo Go oder IPA
+  - Steps: Bei einer Seite `"Zuschneiden"` öffnen -> unten durch die Format-Pills (`Auto`, `A4`, `A5`, `A3`, `Letter`, `Legal`) wischen und z. B. `A5` speichern. Danach in `"Suchen"` nach einem Wort auf Seite 2 eines Dokuments suchen und den Treffer antippen.
+  - Expected: Alle Format-Pills sind mindestens 44 pt hoch und bleiben nach Schließen/Öffnen gespeichert; der Suchtreffer öffnet das Dokument direkt auf Seite 2.
+  - Result: `UNVERIFIED (needs iPhone)`
+
+### Ausweis-Modus & QR-/GiroCode-Scanner (`r1-qr-ausweis`)
+- [ ] **7. Ausweis-Kopie mit Zweck-Wasserzeichen & Vorschau**
+  - Where: Expo Go oder IPA
+  - Steps: `"Werkzeuge"` -> `"Ausweis-Modus (Vorder- & Rückseite)"` -> Vorder- und Rückseite aufnehmen -> Zweck-Chip (z. B. `"Bankkonto"`) auswählen -> `"A4-Ausweisseite erstellen"`.
+  - Expected: Die Live-Vorschau zeigt das A4-Layout mit Zweck-Wasserzeichen; nach `"A4-Ausweisseite erstellen"` schließt der Dialog sauber und öffnet ohne Einfrieren das fertige Dokument.
+  - Result: `UNVERIFIED (needs iPhone)`
+- [ ] **8. QR- & SEPA-GiroCode-Scanner Sicherheit**
+  - Where: Expo Go oder IPA
+  - Steps: `"Werkzeuge"` -> `"QR- & GiroCode-Scanner"` -> einen Link-QR-Code oder SEPA-GiroCode scannen.
+  - Expected: Links öffnen sich niemals automatisch, sondern zeigen zuerst eine Vorschau/Warnung; beim Beenden oder Verwerfen bleiben keine temporären Dateien zurück.
+  - Result: `UNVERIFIED (needs iPhone)`
+
+### Backup, Papierkorb & Design/VoiceOver (`r1-backup-repo`, `r1-design-ui`)
+- [ ] **9. Voll-Backup inkl. Papierkorb & OCR-Erhalt**
+  - Where: Sideloaded IPA (für OCR-Erhalt)
+  - Steps: Ein Dokument mit erkanntem OCR-Text behalten, ein zweites in `"Zuletzt gelöscht"` verschieben -> in `"Einstellungen"` ein Backup erstellen -> ein Dokument löschen -> Backup wiederherstellen.
+  - Expected: Papierkorb-Dokumente und vorhandener OCR-Text sind nach der Wiederherstellung sofort wieder da, ohne dass OCR neu laufen muss; bereits vorhandene Dokumente werden nicht doppelt angelegt.
+  - Result: `UNVERIFIED (needs iPhone)`
+- [ ] **10. Hell-/Dunkelmodus-Kontrast, 44-pt-Buttons & VoiceOver**
+  - Where: Expo Go oder IPA
+  - Steps: iOS-Erscheinungsbild zwischen Hell und Dunkel wechseln, in `"Dokumente"`, `"Dokumentdetail"` und `"Einstellungen"` alle Texte, Favoriten-Chips und Lade-Overlays prüfen. Optional VoiceOver aktivieren und über eine Dokumentkarte wischen.
+  - Expected: Keine blassen Grautexte, kein grell-weißes Lade-Overlay im Dunkelmodus, keine abgeschnittenen Buttons auf schmalen iPhones und klare VoiceOver-Aktionen auf Dokumentkarten.
+  - Result: `UNVERIFIED (needs iPhone)`
