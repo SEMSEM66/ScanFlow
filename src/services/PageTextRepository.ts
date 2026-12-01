@@ -87,6 +87,33 @@ export class PageTextRepository {
     return new Map(rows.map((r) => [r.page_id, mapRow(r)]));
   }
 
+  /** Text for a specific set of page ids, keyed by page id. */
+  async getByPageIds(pageIds: readonly string[]): Promise<Map<string, PageTextRecord>> {
+    const out = new Map<string, PageTextRecord>();
+    if (pageIds.length === 0) return out;
+    const db = await getDatabase();
+    const CHUNK = 500;
+    for (let i = 0; i < pageIds.length; i += CHUNK) {
+      const chunk = pageIds.slice(i, i + CHUNK);
+      const placeholders = chunk.map(() => '?').join(', ');
+      const rows = await db.getAllAsync<TextRow>(
+        `SELECT ${COLS} FROM page_text WHERE page_id IN (${placeholders})`,
+        chunk
+      );
+      for (const r of rows) {
+        out.set(r.page_id, mapRow(r));
+      }
+    }
+    return out;
+  }
+
+  /** Every stored page_text row keyed by pageId (single query for BackupService). */
+  async getAllMap(): Promise<Map<string, PageTextRecord>> {
+    const db = await getDatabase();
+    const rows = await db.getAllAsync<TextRow>(`SELECT ${COLS} FROM page_text`);
+    return new Map(rows.map((r) => [r.page_id, mapRow(r)]));
+  }
+
   /** Stores (replaces) the text of a page, scrubbing redacted words from `text` and `search_text`. */
   async save(
     pageId: string,

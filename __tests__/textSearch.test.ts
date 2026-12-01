@@ -16,7 +16,7 @@ import {
   documentSearchClauses,
   snippetTerm,
 } from '../src/db/textSearch';
-import { escapeLike, findSnippet, pageText, parseLines, searchTextOf, serializeLines } from '../src/ocr/text';
+import { escapeLike, findSnippet, ocrKey, pageText, parseLines, searchTextOf, serializeLines } from '../src/ocr/text';
 import { redactOcrLines } from '../src/ocr/redaction';
 import type { PageAnnotation } from '../src/imaging/annotations';
 import type { OcrLine } from '../src/ocr/types';
@@ -277,5 +277,38 @@ describe('SEC2-1 redaction scrubbing in SQLite search and snippets', () => {
     const restoredSnippets = db.all<{ document_id: string; text: string }>(SNIPPET_SQL, ['%de89370400440532013000%']);
     expect(restoredSnippets).toHaveLength(1);
     expect(restoredSnippets[0].text).toContain('DE89370400440532013000');
+  });
+
+  it('QA3-1: COPY_PAGE_TEXT_SQL preserves non-default languages when ocrKey uses stored languages', () => {
+    const langs = ['de-DE', 'fr-FR'];
+    const srcState = { originalUri: 'file:///src.jpg', corners: null, rotation: 0 as const };
+    const dstState = { originalUri: 'file:///dst.jpg', corners: null, rotation: 0 as const };
+    const srcKey = ocrKey(srcState, langs);
+    const dstKey = ocrKey(dstState, langs);
+
+    addDoc('d-lang', 'Facture');
+    db.run(
+      `INSERT INTO pages (id, document_id, page_number, original_uri, preview_uri, created_at, updated_at)
+       VALUES (?, ?, ?, ?, ?, 1, 1)`,
+      ['p-src', 'd-lang', 1, srcState.originalUri, srcState.originalUri]
+    );
+    db.run(
+      `INSERT INTO pages (id, document_id, page_number, original_uri, preview_uri, created_at, updated_at)
+       VALUES (?, ?, ?, ?, ?, 1, 1)`,
+      ['p-dst', 'd-lang', 2, dstState.originalUri, dstState.originalUri]
+    );
+    db.run(UPSERT_PAGE_TEXT_SQL, ['p-src', srcKey, 'apple-vision', langs.join(','), 'Bonjour', 'bonjour', '[]', 1]);
+
+    // Copying with default-language ocrKey(srcState) fails to match
+    db.run(COPY_PAGE_TEXT_SQL, ['p-dst', ocrKey(dstState), 'p-src', ocrKey(srcState)]);
+    expect(db.all('SELECT page_id FROM page_text WHERE page_id = ?', ['p-dst'])).toHaveLength(0);
+
+    // Copying with stored languages succeeds
+    db.run(COPY_PAGE_TEXT_SQL, ['p-dst', dstKey, 'p-src', srcKey]);
+    const copied = db.all<{ ocr_key: string; languages: string; text: string }>(
+      'SELECT ocr_key, languages, text FROM page_text WHERE page_id = ?',
+      ['p-dst']
+    );
+    expect(copied).toEqual([{ ocr_key: dstKey, languages: 'de-DE,fr-FR', text: 'Bonjour' }]);
   });
 });

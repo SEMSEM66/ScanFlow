@@ -23,7 +23,7 @@ import type { Adjustments, FilterType, PageFormat, Quad, Rotation } from '../ima
 import { hasTag, parseTags, serializeTags, TRASH_RETENTION_MS } from '../utils/organization';
 import { DELETE_PAGE_TEXT_SQL, documentSearchClauses } from '../db/textSearch';
 import { planPageExtraction, planPageSplit } from '../db/documentOperations';
-import { ocrKey } from '../ocr/text';
+import { DEFAULT_OCR_LANGUAGES, ocrKey } from '../ocr/text';
 import { storageService } from './StorageService';
 import { pageTextRepository } from './PageTextRepository';
 import { safeWarn } from '../utils/safeLog';
@@ -210,6 +210,19 @@ export class DocumentRepository {
 
     if (options?.favoritesOnly) {
       whereClauses.push('is_favorite = 1');
+    }
+
+    if (options?.unfiledOnly) {
+      whereClauses.push('folder_id IS NULL');
+    }
+
+    if (options?.untaggedOnly) {
+      whereClauses.push("(tags IS NULL OR tags = '' OR tags = '[]')");
+    }
+
+    if (typeof options?.sinceTimestamp === 'number' && Number.isFinite(options.sinceTimestamp)) {
+      whereClauses.push('created_at >= ?');
+      params.push(options.sinceTimestamp);
     }
 
     // Every word of the query must occur in the title, tags, or recognized text of a page.
@@ -649,17 +662,40 @@ export class DocumentRepository {
     }
   }
 
+  /** Copies recognized OCR text rows for matched source/target page pairs, preserving each source page's OCR languages. */
+  private async copyOcrTextForPagePairs(pairs: { from: DocumentPage; to: DocumentPage }[]): Promise<void> {
+    if (pairs.length === 0) return;
+    try {
+      const storedByPageId = await pageTextRepository.getByPageIds(pairs.map(({ from }) => from.id));
+      const copyItems: { from: string; fromKey: string; to: string; key: string }[] = [];
+      for (const { from, to } of pairs) {
+        const stored = storedByPageId.get(from.id);
+        if (!stored) continue;
+        const langs = stored.languages.length > 0 ? stored.languages : DEFAULT_OCR_LANGUAGES;
+        copyItems.push({
+          from: from.id,
+          fromKey: ocrKey(from, langs),
+          to: to.id,
+          key: ocrKey(to, langs),
+        });
+      }
+      if (copyItems.length > 0) {
+        await pageTextRepository.copy(copyItems);
+      }
+    } catch (err) {
+      safeWarn('[DocumentRepository] Recognized text not copied:', err);
+    }
+  }
+
   /** Copies recognized OCR text rows from source pages to newly created target pages. */
   private async copyOcrTextForClonedPages(sourcePages: DocumentPage[], targetDocId: string): Promise<void> {
     try {
       const created = await this.getById(targetDocId);
       if (created) {
-        await pageTextRepository.copy(
-          sourcePages
-            .map((p, i) => ({ p, np: created.pages[i] }))
-            .filter(({ np }) => !!np)
-            .map(({ p, np }) => ({ from: p.id, fromKey: ocrKey(p), to: np.id, key: ocrKey(np) }))
-        );
+        const pairs = sourcePages
+          .map((p, i) => ({ from: p, to: created.pages[i] }))
+          .filter((pair): pair is { from: DocumentPage; to: DocumentPage } => !!pair.to);
+        await this.copyOcrTextForPagePairs(pairs);
       }
     } catch (err) {
       safeWarn('[DocumentRepository] Recognized text not copied:', err);
@@ -893,6 +929,155 @@ export class DocumentRepository {
     );
   }
 
+  /**
+   * Duplicates a single page in-place right after the source page (`pageNumber + 1`),
+   * cloning its stored files with rollback cleanup, renumbering subsequent pages
+   * transactionally, preserving OCR text, and refreshing the document summary.
+   */
+  async duplicatePage(pageId: string): Promise<DocumentPage | null> {
+    const db = await getDatabase();
+    const owner = await db.getFirstAsync<{ document_id: string }>('SELECT document_id FROM pages WHERE id = ?', [pageId]);
+    if (!owner) return null;
+
+    return this.withDocLock(owner.document_id, async () => {
+      const row = await db.getFirstAsync<PageRow>(`SELECT ${PAGE_COLUMNS} FROM pages WHERE id = ?`, [pageId]);
+      if (!row) return null;
+      const sourcePage = mapPage(row);
+      const [cloned] = await this.clonePages([sourcePage]);
+      const newPageId = newId('page');
+      const now = Date.now();
+
+      try {
+        await db.withTransactionAsync(async () => {
+          const existing = await db.getAllAsync<{ id: string }>(
+            'SELECT id FROM pages WHERE document_id = ? ORDER BY page_number ASC',
+            [row.document_id]
+          );
+          const idx = existing.findIndex((r) => r.id === pageId);
+          const insertPos = idx >= 0 ? idx + 1 : existing.length;
+
+          await db.runAsync(
+            `INSERT INTO pages (id, document_id, page_number, original_uri, preview_uri, filter, rotation, corners, page_format, adjustments, annotations, proxy_uri, render_key, created_at, updated_at)
+             VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, NULL, ?, ?)`,
+            [
+              newPageId,
+              row.document_id,
+              insertPos + 1,
+              cloned.originalUri,
+              cloned.previewUri ?? cloned.originalUri,
+              normalizeFilter(cloned.filter ?? 'original'),
+              normalizeRotation(cloned.rotation ?? 0),
+              serializeCorners(cloned.corners ?? null),
+              normalizePageFormat(cloned.pageFormat),
+              serializeAdjustments(cloned.adjustments ? normalizeAdjustments(cloned.adjustments) : null),
+              serializeAnnotations(cloned.annotations),
+              cloned.proxyUri ?? null,
+              now,
+              now,
+            ]
+          );
+
+          const orderedIds = [
+            ...existing.slice(0, insertPos).map((r) => r.id),
+            newPageId,
+            ...existing.slice(insertPos).map((r) => r.id),
+          ];
+          await this.writeOrderRows(db, orderedIds);
+          await this.refreshSummary(row.document_id);
+        });
+      } catch (err) {
+        await this.deleteFilesQuietly([cloned.originalUri, cloned.proxyUri]);
+        throw err;
+      }
+
+      const newPage = await this.getPage(newPageId);
+      if (newPage) {
+        await this.copyOcrTextForPagePairs([{ from: sourcePage, to: newPage }]);
+      }
+      return newPage;
+    });
+  }
+
+  /**
+   * Applies edit updates (filter, rotation, corners, pageFormat, adjustments, annotations)
+   * to a selected subset of pages within a document atomically under `withDocLock` + `trackPageWrite`.
+   * Strictly purges `page_text` whenever rotation or corners change.
+   */
+  batchUpdatePages(documentId: string, pageIds: string[], updates: PageEditState): Promise<void> {
+    const uniqueIds = Array.from(new Set(pageIds));
+    if (uniqueIds.length === 0) return Promise.resolve();
+    const hasUpdates =
+      updates.filter !== undefined ||
+      updates.rotation !== undefined ||
+      updates.corners !== undefined ||
+      updates.pageFormat !== undefined ||
+      updates.adjustments !== undefined ||
+      updates.annotations !== undefined;
+    if (!hasUpdates) return Promise.resolve();
+
+    return this.trackPageWrite(
+      uniqueIds,
+      this.withDocLock(documentId, async () => {
+        const db = await getDatabase();
+        const placeholders = uniqueIds.map(() => '?').join(', ');
+        const rows = await db.getAllAsync<{ id: string; corners: string | null; rotation: number }>(
+          `SELECT id, corners, rotation FROM pages WHERE document_id = ? AND id IN (${placeholders})`,
+          [documentId, ...uniqueIds]
+        );
+        if (rows.length === 0) return;
+
+        const now = Date.now();
+        await db.withTransactionAsync(async () => {
+          for (const current of rows) {
+            const setClauses: string[] = ['updated_at = ?', 'render_key = NULL'];
+            const params: (string | number | null)[] = [now];
+            let invalidatesText = false;
+
+            if (updates.filter !== undefined) {
+              setClauses.push('filter = ?');
+              params.push(normalizeFilter(updates.filter));
+            }
+            if (updates.rotation !== undefined) {
+              const rotation = normalizeRotation(updates.rotation);
+              if (rotation !== normalizeRotation(current.rotation)) invalidatesText = true;
+              setClauses.push('rotation = ?');
+              params.push(rotation);
+            }
+            if (updates.corners !== undefined) {
+              const corners = serializeCorners(updates.corners);
+              if (corners !== serializeCorners(parseCorners(current.corners))) invalidatesText = true;
+              setClauses.push('corners = ?');
+              params.push(corners);
+            }
+            if (updates.pageFormat !== undefined) {
+              setClauses.push('page_format = ?');
+              params.push(normalizePageFormat(updates.pageFormat));
+            }
+            if (updates.adjustments !== undefined) {
+              setClauses.push('adjustments = ?');
+              params.push(serializeAdjustments(updates.adjustments));
+            }
+            if (updates.annotations !== undefined) {
+              setClauses.push('annotations = ?');
+              params.push(serializeAnnotations(updates.annotations));
+            }
+
+            params.push(current.id, documentId);
+            await db.runAsync(
+              `UPDATE pages SET ${setClauses.join(', ')} WHERE id = ? AND document_id = ?`,
+              params
+            );
+            if (invalidatesText) {
+              await db.runAsync(DELETE_PAGE_TEXT_SQL, [current.id]);
+            } else if (updates.annotations !== undefined) {
+              await pageTextRepository.reapplyRedactions(current.id, updates.annotations);
+            }
+          }
+        });
+      })
+    );
+  }
+
   async getPage(pageId: string): Promise<DocumentPage | null> {
     const db = await getDatabase();
     const row = await db.getFirstAsync<PageRow>(`SELECT ${PAGE_COLUMNS} FROM pages WHERE id = ?`, [pageId]);
@@ -1050,6 +1235,13 @@ export class DocumentRepository {
     const db = await getDatabase();
     const row = await db.getFirstAsync<{ id: string }>('SELECT id FROM documents WHERE id = ?', [id]);
     return !!row;
+  }
+
+  /** Returns all document IDs currently in the database (across active and trashed documents). */
+  async getAllIds(): Promise<Set<string>> {
+    const db = await getDatabase();
+    const rows = await db.getAllAsync<{ id: string }>('SELECT id FROM documents');
+    return new Set(rows.map((r) => r.id));
   }
 
   /** Returns all page IDs currently in the database (across active and trashed documents). */
