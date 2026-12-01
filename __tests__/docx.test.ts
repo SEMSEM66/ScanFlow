@@ -85,6 +85,33 @@ describe('ZIP & Base64 helpers (src/docx/zip.ts)', () => {
     expect(parsed.get('hello.txt')).toBe('Größe 12 €');
     expect(parsed.get('sub/data.xml')).toBe('<root/>');
   });
+
+  it('handles multi-chunk Base64 round-trip, inline ASCII whitespace, and rejects malformed/non-ASCII input', () => {
+    // Multi-chunk (> 16383 bytes) with remainder 1 and 2
+    for (const size of [16382, 16383, 16384, 32767, 50000]) {
+      const buf = new Uint8Array(size);
+      for (let i = 0; i < size; i++) buf[i] = (i * 73 + 5) & 0xff;
+      const b64 = uint8ToBase64(buf);
+      expect(b64).toBe(Buffer.from(buf).toString('base64'));
+      expect(base64ToUint8(b64)).toEqual(buf);
+    }
+
+    // Inline ASCII whitespace (\r, \n, ' ', \t)
+    const sample = utf8Encode('ScanFlow Steuer-Export 2026 €');
+    const b64 = uint8ToBase64(sample);
+    const withWhitespace = `  ${b64.slice(0, 8)}\r\n\t${b64.slice(8, 16)} ${b64.slice(16)}\n`;
+    expect(base64ToUint8(withWhitespace)).toEqual(sample);
+    expect(base64ToUint8('   \r\n\t  ')).toEqual(new Uint8Array(0));
+
+    // Malformed padding and non-ASCII / invalid characters (SEC-4)
+    expect(() => base64ToUint8('ABC')).toThrow('Invalid base64 input');
+    expect(() => base64ToUint8('AA=A')).toThrow('Invalid base64 input');
+    expect(() => base64ToUint8('====')).toThrow('Invalid base64 input');
+    expect(() => base64ToUint8('A===')).toThrow('Invalid base64 input');
+    expect(() => base64ToUint8('AB!D')).toThrow('Invalid base64 input');
+    expect(() => base64ToUint8('ABäD')).toThrow('Invalid base64 input');
+    expect(() => base64ToUint8('SGVsbG8=SGVs')).toThrow('Invalid base64 input');
+  });
 });
 
 describe('DOCX layout reconstruction & OpenXML builder (src/docx/docxBuilder.ts)', () => {

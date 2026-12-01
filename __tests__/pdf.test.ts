@@ -1,7 +1,16 @@
 /// <reference types="node" />
 import { beforeAll, describe, expect, it } from '@jest/globals';
 import { PDFArray, PDFDocument, PDFName, PDFNumber, PDFRawStream, PDFRef, decodePDFRawStream } from 'pdf-lib';
-import { buildPdf, estimatePdfKb, parsePageRange, planMailBudget, PDF_PRODUCER } from '../src/imaging/pdf';
+import {
+  buildPdf,
+  estimatePdfKb,
+  formatPageNumberLabel,
+  MAX_WATERMARK_LENGTH,
+  parsePageRange,
+  planMailBudget,
+  PDF_PRODUCER,
+  sanitizeWatermarkText,
+} from '../src/imaging/pdf';
 import { A4_PT, LETTER_PT, pagePixelSize } from '../src/imaging/pageFormat';
 import { PageRenderer } from '../src/imaging/renderer';
 import { loadHeadlessSkia } from './helpers/skia';
@@ -146,5 +155,74 @@ describe('PDF export (pdf-lib)', () => {
     const plan10Mb = planMailBudget(2, 10 * 1024 * 1024, { hasTextLayer: false, hasPassword: false });
     expect(plan10Mb.plannedDpi).toBe(200);
     expect(plan10Mb.plannedQuality).toBe(80);
+  });
+
+  it('draws corner page numbers for 1-page and N-page docs and clamps inside narrow A5 margins', async () => {
+    const decodePageStream = (loaded: PDFDocument, idx: number) => {
+      const contents = loaded.getPage(idx).node.Contents();
+      const refs = contents instanceof PDFArray ? contents.asArray() : [contents];
+      return refs
+        .map((r) => {
+          const s = (r instanceof PDFRef ? loaded.context.lookup(r) : r) as PDFRawStream;
+          return Buffer.from(decodePDFRawStream(s).decode()).toString('latin1');
+        })
+        .join('\n');
+    };
+
+    // 1-page short format
+    const singleDoc = await buildPdf(
+      1,
+      async () => ({ jpeg: jpegA4, widthPt: A4_PT.width, heightPt: A4_PT.height }),
+      { title: 'single', pageNumbers: { format: 'short' } }
+    );
+    const loadedSingle = await PDFDocument.load(await singleDoc.save());
+    expect(decodePageStream(loadedSingle, 0)).toContain('Tf');
+    expect(formatPageNumberLabel(1, 1, { format: 'short' })).toBe('1 / 1');
+
+    // N-page full format on narrow A5 (419.53 x 595.28 pt)
+    const a5W = 419.53;
+    const a5H = 595.28;
+    const multiDoc = await buildPdf(
+      3,
+      async () => ({ jpeg: jpegA4, widthPt: a5W, heightPt: a5H }),
+      {
+        title: 'multi',
+        pageNumbers: { format: 'full', labelPage: 'Seite', labelOf: 'von' },
+      }
+    );
+    const loadedMulti = await PDFDocument.load(await multiDoc.save());
+    expect(loadedMulti.getPageCount()).toBe(3);
+    const stream2 = decodePageStream(loadedMulti, 1);
+    expect(stream2).toContain('Tj');
+    // Check Tm translation x coordinate is safely inside [8, a5W - 8]
+    const tmMatches = [...stream2.matchAll(/1 0 0 1 ([\d.]+) ([\d.]+) Tm/g)];
+    expect(tmMatches.length).toBeGreaterThan(0);
+    const lastTm = tmMatches[tmMatches.length - 1];
+    const x = parseFloat(lastTm[1]);
+    const y = parseFloat(lastTm[2]);
+    expect(x).toBeGreaterThanOrEqual(8);
+    expect(x).toBeLessThan(a5W - 8);
+    expect(y).toBeGreaterThanOrEqual(8);
+    expect(y).toBeLessThan(a5H);
+    expect(formatPageNumberLabel(2, 3, { format: 'full', labelPage: 'Seite', labelOf: 'von' })).toBe(
+      'Seite 2 von 3'
+    );
+  });
+
+  it('sanitizes custom watermarks via WinAnsi, strips control chars, and caps at 40 chars', async () => {
+    const raw = '  GEHEIM\r\n\tARCHIV\u0007 — 123456789012345678901234567890  ';
+    const clean = sanitizeWatermarkText(raw);
+    expect(clean.length).toBeLessThanOrEqual(MAX_WATERMARK_LENGTH);
+    expect(clean).not.toMatch(/[\r\n\t\u0007]/);
+    expect(clean.startsWith('GEHEIM ARCHIV')).toBe(true);
+
+    // Non-WinAnsi emoji/cyrillic is safely handled without throwing in buildPdf
+    const doc = await buildPdf(
+      1,
+      async () => ({ jpeg: jpegA4, widthPt: A4_PT.width, heightPt: A4_PT.height }),
+      { title: 'wm', watermark: 'VERTRAULICH 🔒 ' + 'X'.repeat(50) }
+    );
+    const bytes = await doc.save();
+    expect(bytes.byteLength).toBeGreaterThan(0);
   });
 });

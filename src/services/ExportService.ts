@@ -3,21 +3,40 @@ import * as Sharing from 'expo-sharing';
 import * as FileSystem from 'expo-file-system/legacy';
 import { ScanFlowOcr } from '../../modules/scanflow-ocr';
 import { deduplicateFileNames, sanitizeFileName } from '../db/documentOperations';
-import { base64ToUint8, buildDocxBase64, buildZip, uint8ToBase64, type DocxPageInput, type ZipEntryInput } from '../docx';
+import {
+  base64ToUint8,
+  buildDocxBase64,
+  buildZip,
+  uint8ToBase64,
+  utf8Encode,
+  type DocxPageInput,
+  type ZipEntryInput,
+} from '../docx';
 import { isUnlocked } from '../entitlements';
 import {
   buildPdf,
   estimatePdfKb,
   ESTIMATED_PAGE_KB,
+  formatPageNumberLabel,
   MAIL_SIZE_LIMITS,
   planMailBudget,
+  sanitizeWatermarkText,
   type MailSizePreset,
+  type PdfPageNumberOptions,
 } from '../imaging/pdf';
-import { sanitizeWinAnsi } from '../ocr/pdfTextLayer';
 import type { OcrLine } from '../ocr/types';
 import type { DocumentPage, ExportDpi, ExportFormat, ExportQuality } from '../types';
 import { imagePipeline } from './ImagePipelineService';
+import { ocrService } from './OcrService';
 import { storageService } from './StorageService';
+import { extractInvoiceData } from '../utils/invoiceExtractor';
+import {
+  buildReceiptSummaryCsv,
+  deduplicateBatchPdfNames,
+  formatCsvDate,
+  RECEIPT_CSV_FILENAME,
+  type ReceiptCsvRow,
+} from '../utils/receiptCsv';
 import { safeWarn } from '../utils/safeLog';
 
 export { sanitizeFileName };
@@ -27,6 +46,8 @@ export interface ExportOptions {
   quality: ExportQuality;
   /** Diagonal watermark text, already localized (e.g. "VERTRAULICH"). */
   watermark?: string;
+  /** Optional bottom-right corner page numbers ("1 / N" or "Seite 1 von N"). */
+  pageNumbers?: PdfPageNumberOptions;
   /** Optional PDF user/owner password (encrypted via iOS PDFKit in the installed app). */
   password?: string;
   /**
@@ -151,7 +172,8 @@ export class ExportService {
       },
       {
         title,
-        watermark: opts.watermark ? sanitizeWinAnsi(opts.watermark) || undefined : undefined,
+        watermark: opts.watermark ? sanitizeWatermarkText(opts.watermark) || undefined : undefined,
+        pageNumbers: opts.pageNumbers,
         onProgress: opts.onProgress,
       }
     );
@@ -160,23 +182,38 @@ export class ExportService {
 
   /**
    * Serial multi-document batch export: generates each document's PDF one by one
-   * and packages all PDFs into a single `.zip` archive in the export directory.
+   * and packages all PDFs (plus optional `Uebersicht.csv`) into a single `.zip` archive.
    */
   async generateBatchZip(
-    items: { title: string; pages: DocumentPage[] }[],
+    items: {
+      title: string;
+      pages: DocumentPage[];
+      id?: string;
+      folderId?: string | null;
+      tags?: string[];
+      createdAt?: number;
+    }[],
     opts: ExportOptions,
-    archiveTitle = 'ScanFlow-Export'
+    archiveTitle = 'ScanFlow-Export',
+    options?: {
+      includeReceiptCsv?: boolean;
+      locale?: 'de' | 'en';
+      folderNames?: ReadonlyMap<string, string>;
+    }
   ): Promise<string> {
     if (items.length === 0) {
       throw new Error('generateBatchZip: no documents to export');
     }
     const dir = await this.freshExportDir();
-    const fileNames = deduplicateFileNames(
-      items.map((item) => item.title),
-      '.pdf',
-      sanitizeFileName
-    );
+    const includeCsv = Boolean(options?.includeReceiptCsv);
+    const locale = options?.locale ?? 'de';
+    const fileNames = includeCsv
+      ? deduplicateBatchPdfNames(items.map((item) => item.title), sanitizeFileName)
+      : deduplicateFileNames(items.map((item) => item.title), '.pdf', sanitizeFileName);
+
     const zipEntries: ZipEntryInput[] = [];
+    const csvRows: ReceiptCsvRow[] = [];
+
     for (let i = 0; i < items.length; i++) {
       const item = items[i];
       opts.onProgress?.(i + 1, items.length);
@@ -188,8 +225,49 @@ export class ExportService {
         name: fileNames[i],
         data: base64ToUint8(pdfB64),
       });
+
+      if (includeCsv) {
+        const docId = item.id ?? item.pages[0]?.documentId;
+        let redactedText = '';
+        if (docId) {
+          try {
+            const textMap = await ocrService.textForDocument(docId, item.pages);
+            redactedText = item.pages
+              .map((p) => textMap.get(p.id)?.text ?? '')
+              .filter((t) => t.length > 0)
+              .join('\n');
+          } catch (err) {
+            safeWarn(`[ExportService] CSV OCR read skipped for ${docId}`, err);
+          }
+        }
+        const invoice = extractInvoiceData(redactedText);
+        const folderName = item.folderId ? options?.folderNames?.get(item.folderId) ?? '' : '';
+        csvRows.push({
+          title: item.title,
+          date: formatCsvDate(item.createdAt, locale),
+          folder: folderName,
+          tags: item.tags ?? [],
+          invoiceNumber: invoice.invoiceNumber,
+          amountCents: invoice.amountCents,
+          totalAmount: invoice.totalAmount,
+          iban: invoice.ibanFormatted ?? invoice.iban,
+          bic: invoice.bic,
+          dueDate: invoice.dueDate,
+          fileName: fileNames[i],
+        });
+      }
     }
+
+    if (includeCsv) {
+      const csvString = buildReceiptSummaryCsv(csvRows, locale);
+      zipEntries.push({
+        name: RECEIPT_CSV_FILENAME,
+        data: utf8Encode(csvString),
+      });
+    }
+
     const zipBytes = buildZip(zipEntries);
+    zipEntries.length = 0;
     const target = `${dir}${sanitizeFileName(archiveTitle)}.zip`;
     await FileSystem.writeAsStringAsync(target, uint8ToBase64(zipBytes), {
       encoding: FileSystem.EncodingType.Base64,
@@ -221,11 +299,15 @@ export class ExportService {
   ): Promise<string> {
     const parts: string[] = [];
     let size = { widthPt: 595.28, heightPt: 841.89 };
+    const cleanWatermark = opts.watermark ? sanitizeWatermarkText(opts.watermark) : '';
     for (let i = 0; i < pages.length; i++) {
       const r = await imagePipeline.renderForExport(pages[i], opts.dpi, opts.quality);
       if (i === 0) size = { widthPt: r.widthPt, heightPt: r.heightPt };
-      const wm = opts.watermark ? `<div class="wm">${escapeHtml(opts.watermark)}</div>` : '';
-      parts.push(`<div class="page"><img src="data:image/jpeg;base64,${r.base64}" />${wm}</div>`);
+      const wm = cleanWatermark ? `<div class="wm">${escapeHtml(cleanWatermark)}</div>` : '';
+      const pn = opts.pageNumbers
+        ? `<div class="pn">${escapeHtml(formatPageNumberLabel(i + 1, pages.length, opts.pageNumbers))}</div>`
+        : '';
+      parts.push(`<div class="page"><img src="data:image/jpeg;base64,${r.base64}" />${wm}${pn}</div>`);
       opts.onProgress?.(i + 1, pages.length);
     }
     const html = `<!DOCTYPE html><html><head><meta charset="utf-8" /><title>${escapeHtml(title)}</title>
@@ -236,6 +318,7 @@ export class ExportService {
 .page:last-child { page-break-after: avoid; }
 img { width: 100%; height: 100%; object-fit: fill; display: block; }
 .wm { position: absolute; top: 50%; left: 50%; transform: translate(-50%, -50%) rotate(-45deg); font: 800 48px -apple-system, sans-serif; color: rgba(220,20,60,0.2); white-space: nowrap; }
+.pn { position: absolute; right: 20pt; bottom: 14pt; font: 400 8.5pt Helvetica, -apple-system, sans-serif; color: rgb(115,115,122); white-space: nowrap; }
 </style></head><body>${parts.join('')}</body></html>`;
     const { uri } = await Print.printToFileAsync({ html, width: size.widthPt, height: size.heightPt });
     const target = overrideTarget ?? `${dir}${sanitizeFileName(title)}.pdf`;
@@ -273,6 +356,7 @@ img { width: 100%; height: 100%; object-fit: fill; display: block; }
       });
     }
     const zipBytes = buildZip(zipEntries);
+    zipEntries.length = 0;
     const target = `${dir}${sanitizeFileName(title)}.zip`;
     await FileSystem.writeAsStringAsync(target, uint8ToBase64(zipBytes), {
       encoding: FileSystem.EncodingType.Base64,

@@ -1,5 +1,5 @@
 import { PDFDocument, PDFFont, PDFPage, StandardFonts, degrees, rgb } from 'pdf-lib';
-import { drawTextLayer } from '../ocr/pdfTextLayer';
+import { drawTextLayer, sanitizeWinAnsi } from '../ocr/pdfTextLayer';
 import type { OcrLine } from '../ocr/types';
 import { safeWarn } from '../utils/safeLog';
 
@@ -28,16 +28,50 @@ export interface PdfTextLayerContext {
 }
 export type PdfTextLayerHook = (ctx: PdfTextLayerContext) => Promise<void> | void;
 
+export interface PdfPageNumberOptions {
+  format: 'short' | 'full';
+  labelPage?: string;
+  labelOf?: string;
+}
+
 export interface PdfBuildOptions {
   title: string;
   creationDate?: Date;
-  /** Optional diagonal watermark text (e.g. "VERTRAULICH"). Latin-1 only. */
+  /** Optional diagonal watermark text (e.g. "VERTRAULICH"). WinAnsi-sanitized and capped at 40 chars. */
   watermark?: string;
+  /** Optional bottom-right corner page numbers ("1 / N" or "Seite 1 von N"). */
+  pageNumbers?: PdfPageNumberOptions;
   textLayer?: PdfTextLayerHook;
   onProgress?: (done: number, total: number) => void;
 }
 
 export const PDF_PRODUCER = 'ScanFlow';
+export const MAX_WATERMARK_LENGTH = 40;
+
+/**
+ * Sanitizes custom watermark text: strips control/newline chars to keep a single line,
+ * converts to WinAnsi for StandardFonts, and caps at 40 characters.
+ */
+export function sanitizeWatermarkText(raw: string): string {
+  const singleLine = raw.replace(/[\r\n\t]+/g, ' ').replace(/[\u0000-\u001f\u007f]/g, '');
+  const winAnsi = sanitizeWinAnsi(singleLine).trim();
+  if (winAnsi.length <= MAX_WATERMARK_LENGTH) return winAnsi;
+  return winAnsi.slice(0, MAX_WATERMARK_LENGTH).trimEnd();
+}
+
+/** Formats a 1-based page number label for PDF corner page numbering. */
+export function formatPageNumberLabel(
+  pageNumber: number,
+  pageCount: number,
+  opts: PdfPageNumberOptions
+): string {
+  if (opts.format === 'short') {
+    return `${pageNumber} / ${pageCount}`;
+  }
+  const pageLabel = sanitizeWinAnsi((opts.labelPage ?? 'Seite').trim()) || 'Seite';
+  const ofLabel = sanitizeWinAnsi((opts.labelOf ?? 'von').trim()) || 'von';
+  return `${pageLabel} ${pageNumber} ${ofLabel} ${pageCount}`;
+}
 
 /**
  * Builds the PDF page by page; `getPage` is awaited sequentially so only one
@@ -55,8 +89,9 @@ export async function buildPdf(
   doc.setCreator(PDF_PRODUCER);
   doc.setCreationDate(now);
   doc.setModificationDate(now);
-  const font = opts.watermark ? await doc.embedFont(StandardFonts.HelveticaBold) : null;
-  let textFont: PDFFont | null = null;
+  const watermarkText = opts.watermark ? sanitizeWatermarkText(opts.watermark) : '';
+  const font = watermarkText.length > 0 ? await doc.embedFont(StandardFonts.HelveticaBold) : null;
+  let textFont: PDFFont | null = opts.pageNumbers ? await doc.embedFont(StandardFonts.Helvetica) : null;
 
   for (let i = 0; i < pageCount; i++) {
     const input = await getPage(i);
@@ -75,7 +110,18 @@ export async function buildPdf(
     if (opts.textLayer) {
       await opts.textLayer({ doc, page, pageIndex: i, widthPt: input.widthPt, heightPt: input.heightPt });
     }
-    if (opts.watermark && font) drawWatermark(page, opts.watermark, font, input.widthPt, input.heightPt);
+    if (watermarkText.length > 0 && font) {
+      drawWatermark(page, watermarkText, font, input.widthPt, input.heightPt);
+    }
+    if (opts.pageNumbers && textFont) {
+      drawPageNumber(
+        page,
+        formatPageNumberLabel(i + 1, pageCount, opts.pageNumbers),
+        textFont,
+        input.widthPt,
+        input.heightPt
+      );
+    }
     opts.onProgress?.(i + 1, pageCount);
   }
   return doc;
@@ -88,8 +134,13 @@ function drawWatermark(
   w: number,
   h: number
 ) {
-  const size = Math.min(w, h) * 0.09;
-  const tw = font.widthOfTextAtSize(text, size);
+  let size = Math.min(w, h) * 0.09;
+  const maxDiag = Math.hypot(w, h) * 0.85;
+  let tw = font.widthOfTextAtSize(text, size);
+  if (tw > maxDiag && tw > 0) {
+    size *= maxDiag / tw;
+    tw = font.widthOfTextAtSize(text, size);
+  }
   const angle = Math.atan2(h, w);
   const cx = w / 2 - (Math.cos(angle) * tw) / 2 + (Math.sin(angle) * size) / 3;
   const cy = h / 2 - (Math.sin(angle) * tw) / 2 - (Math.cos(angle) * size) / 3;
@@ -101,6 +152,28 @@ function drawWatermark(
     color: rgb(0.86, 0.08, 0.24),
     opacity: 0.2,
     rotate: degrees((angle * 180) / Math.PI),
+  });
+}
+
+function drawPageNumber(
+  page: PDFPage,
+  label: string,
+  font: PDFFont,
+  w: number,
+  h: number
+) {
+  const fontSize = 8.5;
+  const marginX = Math.min(28, Math.max(10, w * 0.04));
+  const marginY = Math.min(20, Math.max(10, h * 0.025));
+  const tw = font.widthOfTextAtSize(label, fontSize);
+  const x = Math.max(8, w - marginX - tw);
+  const y = Math.max(8, marginY);
+  page.drawText(label, {
+    x,
+    y,
+    size: fontSize,
+    font,
+    color: rgb(0.45, 0.45, 0.48),
   });
 }
 

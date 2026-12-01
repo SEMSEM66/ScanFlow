@@ -6,7 +6,7 @@ import { useTranslation } from '../../src/i18n';
 import { documentRepository, exportService, ocrService } from '../../src/services';
 import { useTheme } from '../../src/theme';
 import type { Document, DocumentPage, ExportDpi, ExportFormat, ExportQuality } from '../../src/types';
-import type { MailSizePreset } from '../../src/imaging/pdf';
+import type { MailSizePreset, PdfPageNumberOptions } from '../../src/imaging/pdf';
 import { safeError } from '../../src/utils/safeLog';
 
 /** Generates a file while the native sheet remains visible, then presents iOS sharing above it. */
@@ -63,7 +63,8 @@ export default function ExportSheet() {
     password?: string,
     fileName?: string,
     pageIndices?: number[],
-    mailPreset?: MailSizePreset
+    mailPreset?: MailSizePreset,
+    pageNumbers?: PdfPageNumberOptions
   ) => {
     if (!data || running.current) return;
     running.current = true;
@@ -89,6 +90,7 @@ export default function ExportSheet() {
           dpi,
           quality,
           watermark,
+          pageNumbers,
           password,
           onProgress,
           mailPreset,

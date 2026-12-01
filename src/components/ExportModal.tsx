@@ -20,7 +20,7 @@ import { authService } from '../services/AuthService';
 import { ocrService } from '../services/OcrService';
 import { reviewService } from '../services/ReviewService';
 import { EXPORT_DPI_PRESETS } from '../imaging/pageFormat';
-import { parsePageRange, type MailSizePreset } from '../imaging/pdf';
+import { parsePageRange, type MailSizePreset, type PdfPageNumberOptions } from '../imaging/pdf';
 import { Button, Chip } from './ui';
 
 const FORMAT_OPTIONS: ExportFormat[] = ['pdf', 'docx', 'jpg'];
@@ -40,7 +40,8 @@ interface ExportModalProps {
     password?: string,
     fileName?: string,
     pageIndices?: number[],
-    mailPreset?: MailSizePreset
+    mailPreset?: MailSizePreset,
+    pageNumbers?: PdfPageNumberOptions
   ) => Promise<void>;
   /** True while the file is created and handed to the share sheet – the sheet cannot be closed then. */
   isGenerating?: boolean;
@@ -68,6 +69,10 @@ export const ExportModal: React.FC<ExportModalProps> = ({
   const [quality, setQuality] = useState<ExportQuality>('medium');
   const [dpi, setDpi] = useState<ExportDpi>(200);
   const [includeWatermark, setIncludeWatermark] = useState(false);
+  const [watermarkPresetIndex, setWatermarkPresetIndex] = useState(0);
+  const [customWatermark, setCustomWatermark] = useState('');
+  const [includePageNumbers, setIncludePageNumbers] = useState(false);
+  const [pageNumberFormat, setPageNumberFormat] = useState<'short' | 'full'>('short');
   const [includePassword, setIncludePassword] = useState(false);
   const [password, setPassword] = useState('');
   const [confirmPassword, setConfirmPassword] = useState('');
@@ -115,9 +120,28 @@ export const ExportModal: React.FC<ExportModalProps> = ({
   const passwordInvalid = passwordActive && !passwordValidation.valid;
   const canShare = !passwordInvalid && !rangeInvalid;
 
+  const watermarkPresets = [
+    t.export.watermarkPresetConfidential,
+    t.export.watermarkPresetCopy,
+    t.export.watermarkPresetDraft,
+    t.export.watermarkPresetPaid,
+  ];
+  const activeWatermarkText =
+    customWatermark.trim().length > 0
+      ? customWatermark.trim()
+      : (watermarkPresets[watermarkPresetIndex] ?? t.export.watermarkText);
+
   const handleSharePress = async () => {
     if (!canShare) return;
-    const watermarkText = format === 'pdf' && includeWatermark ? t.export.watermarkText : undefined;
+    const watermarkText = format === 'pdf' && includeWatermark ? activeWatermarkText : undefined;
+    const pageNumbersOpt: PdfPageNumberOptions | undefined =
+      format === 'pdf' && includePageNumbers
+        ? {
+            format: pageNumberFormat,
+            labelPage: t.export.pageNumberLabelPage,
+            labelOf: t.export.pageNumberLabelOf,
+          }
+        : undefined;
     const pdfPassword = passwordActive ? password : undefined;
     const sanitizedTitle = sanitizeFileName(fileName.trim() || documentTitle);
     await onShare(
@@ -128,7 +152,8 @@ export const ExportModal: React.FC<ExportModalProps> = ({
       pdfPassword,
       sanitizedTitle,
       targetIndices,
-      format === 'pdf' ? mailPreset : 'none'
+      format === 'pdf' ? mailPreset : 'none',
+      pageNumbersOpt
     );
     void reviewService.recordSuccessfulExport();
   };
@@ -356,22 +381,107 @@ export const ExportModal: React.FC<ExportModalProps> = ({
         </>
       )}
 
-      {/* Security Feature: Watermark Toggle (PDF only) */}
+      {/* Security Feature: Watermark Toggle + Presets + Custom Input (PDF only) */}
       {format === 'pdf' && (
-        <View style={[styles.watermarkRow, { borderColor: colors.borderLight }]}>
-          <View style={styles.watermarkTextWrap}>
-            <Icon name="shield" size={18} color={colors.primary} style={{ marginRight: 8 }} />
-            <Text style={[typography.body, { color: colors.textPrimary, flexShrink: 1 }]}>
-              {t.export.watermark}{' '}
-              {language === 'de' ? `„${t.export.watermarkText}“` : `“${t.export.watermarkText}”`}
-            </Text>
+        <View style={[styles.watermarkSection, { borderColor: colors.borderLight }]}>
+          <View style={styles.watermarkToggleRow}>
+            <View style={styles.watermarkTextWrap}>
+              <Icon name="shield" size={18} color={colors.primary} style={{ marginRight: 8 }} />
+              <Text style={[typography.body, { color: colors.textPrimary, flexShrink: 1 }]}>
+                {t.export.watermark}
+              </Text>
+            </View>
+            <Switch
+              value={includeWatermark}
+              onValueChange={setIncludeWatermark}
+              disabled={isGenerating}
+              trackColor={{ false: colors.border, true: colors.primary }}
+            />
           </View>
-          <Switch
-            value={includeWatermark}
-            onValueChange={setIncludeWatermark}
-            disabled={isGenerating}
-            trackColor={{ false: colors.border, true: colors.primary }}
-          />
+
+          {includeWatermark && (
+            <View style={styles.watermarkOptions}>
+              <View style={styles.mailPresetChips} accessibilityRole="radiogroup">
+                {watermarkPresets.map((preset, idx) => {
+                  const selected = customWatermark.trim().length === 0 && watermarkPresetIndex === idx;
+                  return (
+                    <Chip
+                      key={preset}
+                      label={preset}
+                      selected={selected}
+                      disabled={isGenerating}
+                      onPress={() => {
+                        setWatermarkPresetIndex(idx);
+                        setCustomWatermark('');
+                      }}
+                      accessibilityRole="radio"
+                      accessibilityState={{ selected, disabled: isGenerating }}
+                      style={styles.mailPresetChip}
+                    />
+                  );
+                })}
+              </View>
+              <View
+                style={[
+                  styles.textInputRow,
+                  { backgroundColor: colors.surfaceSubdued, borderColor: colors.borderLight },
+                ]}
+              >
+                <TextInput
+                  value={customWatermark}
+                  onChangeText={setCustomWatermark}
+                  placeholder={t.export.watermarkCustomPlaceholder}
+                  placeholderTextColor={colors.textMuted}
+                  maxLength={32}
+                  autoCapitalize="characters"
+                  autoCorrect={false}
+                  editable={!isGenerating}
+                  style={[typography.body, styles.textInput, { color: colors.textPrimary }]}
+                />
+              </View>
+            </View>
+          )}
+        </View>
+      )}
+
+      {/* Feature: Corner Page Numbers Toggle (PDF only) */}
+      {format === 'pdf' && (
+        <View style={[styles.watermarkSection, { borderColor: colors.borderLight }]}>
+          <View style={styles.watermarkToggleRow}>
+            <View style={styles.watermarkTextWrap}>
+              <Icon name="number" size={18} color={colors.primary} style={{ marginRight: 8 }} />
+              <Text style={[typography.body, { color: colors.textPrimary, flexShrink: 1 }]}>
+                {t.export.pageNumbers}
+              </Text>
+            </View>
+            <Switch
+              value={includePageNumbers}
+              onValueChange={setIncludePageNumbers}
+              disabled={isGenerating}
+              trackColor={{ false: colors.border, true: colors.primary }}
+            />
+          </View>
+
+          {includePageNumbers && (
+            <View style={[styles.mailPresetChips, { marginTop: 10 }]} accessibilityRole="radiogroup">
+              {(['short', 'full'] as const).map((fmt) => {
+                const label = fmt === 'short' ? t.export.pageNumberShort : t.export.pageNumberFull;
+                const selected = pageNumberFormat === fmt;
+                return (
+                  <Chip
+                    key={fmt}
+                    label={label}
+                    selected={selected}
+                    disabled={isGenerating}
+                    onPress={() => setPageNumberFormat(fmt)}
+                    accessibilityRole="radio"
+                    accessibilityState={{ selected, disabled: isGenerating }}
+                    style={styles.mailPresetChip}
+                  />
+                );
+              })}
+            </View>
+          )}
         </View>
       )}
 
@@ -545,13 +655,19 @@ const styles = StyleSheet.create({
     flex: 1,
     paddingRight: 8,
   },
-  watermarkRow: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    justifyContent: 'space-between',
+  watermarkSection: {
     marginTop: 14,
     paddingVertical: 8,
     borderTopWidth: hairline,
+  },
+  watermarkToggleRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+  },
+  watermarkOptions: {
+    marginTop: 10,
+    gap: 8,
   },
   watermarkTextWrap: {
     flexDirection: 'row',

@@ -60,52 +60,133 @@ export function utf8Encode(text: string): Uint8Array {
 }
 
 const B64_CHARS = 'ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/';
+const CHUNK_SIZE = 16383; // Divisible by 3 -> 21,844 base64 chars per chunk (safe for Function.apply)
+
+const B64_ENCODE_LUT = (() => {
+  const lut = new Uint8Array(64);
+  for (let i = 0; i < 64; i++) {
+    lut[i] = B64_CHARS.charCodeAt(i);
+  }
+  return lut;
+})();
+
+// -1 = invalid, -2 = ASCII whitespace (\r, \n, ' ', \t), -3 = padding ('='), 0..63 = sextet
+const B64_DECODE_LUT = (() => {
+  const lut = new Int16Array(256);
+  lut.fill(-1);
+  for (let i = 0; i < 64; i++) {
+    lut[B64_CHARS.charCodeAt(i)] = i;
+  }
+  lut[9] = -2; // \t
+  lut[10] = -2; // \n
+  lut[13] = -2; // \r
+  lut[32] = -2; // ' '
+  lut[61] = -3; // '='
+  return lut;
+})();
 
 /** Encodes bytes as standard base64 string (for expo-file-system writeAsStringAsync). */
 export function uint8ToBase64(bytes: Uint8Array): string {
-  let out = '';
   const len = bytes.length;
+  if (len === 0) return '';
+
+  const chunks: string[] = [];
+  const fullEnd = len - (len % 3);
+  const maxOutChunk = (CHUNK_SIZE / 3) * 4;
+  const buf = new Uint8Array(Math.min(maxOutChunk, ((fullEnd / 3) | 0) * 4 + 4));
+
   let i = 0;
-  while (i + 2 < len) {
-    const n = (bytes[i] << 16) | (bytes[i + 1] << 8) | bytes[i + 2];
-    out +=
-      B64_CHARS[(n >> 18) & 63] +
-      B64_CHARS[(n >> 12) & 63] +
-      B64_CHARS[(n >> 6) & 63] +
-      B64_CHARS[n & 63];
-    i += 3;
+  while (i < fullEnd) {
+    const chunkEnd = Math.min(fullEnd, i + CHUNK_SIZE);
+    let outIdx = 0;
+    while (i < chunkEnd) {
+      const n = (bytes[i] << 16) | (bytes[i + 1] << 8) | bytes[i + 2];
+      buf[outIdx++] = B64_ENCODE_LUT[(n >> 18) & 63];
+      buf[outIdx++] = B64_ENCODE_LUT[(n >> 12) & 63];
+      buf[outIdx++] = B64_ENCODE_LUT[(n >> 6) & 63];
+      buf[outIdx++] = B64_ENCODE_LUT[n & 63];
+      i += 3;
+    }
+    const slice = outIdx === buf.length ? buf : buf.subarray(0, outIdx);
+    chunks.push(String.fromCharCode.apply(null, slice as unknown as number[]));
   }
-  const rem = len - i;
+
+  const rem = len - fullEnd;
   if (rem === 1) {
-    const n = bytes[i] << 16;
-    out += B64_CHARS[(n >> 18) & 63] + B64_CHARS[(n >> 12) & 63] + '==';
+    const n = bytes[fullEnd] << 16;
+    chunks.push(B64_CHARS[(n >> 18) & 63] + B64_CHARS[(n >> 12) & 63] + '==');
   } else if (rem === 2) {
-    const n = (bytes[i] << 16) | (bytes[i + 1] << 8);
-    out += B64_CHARS[(n >> 18) & 63] + B64_CHARS[(n >> 12) & 63] + B64_CHARS[(n >> 6) & 63] + '=';
+    const n = (bytes[fullEnd] << 16) | (bytes[fullEnd + 1] << 8);
+    chunks.push(
+      B64_CHARS[(n >> 18) & 63] + B64_CHARS[(n >> 12) & 63] + B64_CHARS[(n >> 6) & 63] + '='
+    );
   }
-  return out;
+
+  return chunks.length === 1 ? chunks[0] : chunks.join('');
 }
 
 /** Decodes a standard base64 string into bytes. */
 export function base64ToUint8(b64: string): Uint8Array {
-  const clean = b64.replace(/[\r\n\s]/g, '');
-  if (clean.length % 4 !== 0 || !/^[A-Za-z0-9+/]*={0,2}$/.test(clean)) {
+  const strLen = b64.length;
+  let cleanLen = 0;
+  let padCount = 0;
+
+  for (let i = 0; i < strLen; i++) {
+    const code = b64.charCodeAt(i);
+    if (code > 255) {
+      throw new Error('Invalid base64 input');
+    }
+    const val = B64_DECODE_LUT[code];
+    if (val === -2) continue;
+    if (val === -1) {
+      throw new Error('Invalid base64 input');
+    }
+    if (val === -3) {
+      padCount++;
+      if (padCount > 2) {
+        throw new Error('Invalid base64 input');
+      }
+    } else if (padCount > 0) {
+      throw new Error('Invalid base64 input');
+    }
+    cleanLen++;
+  }
+
+  if (cleanLen % 4 !== 0) {
     throw new Error('Invalid base64 input');
   }
-  const pad = clean.endsWith('==') ? 2 : clean.endsWith('=') ? 1 : 0;
-  const outLen = ((clean.length * 3) >> 2) - pad;
-  const out = new Uint8Array(Math.max(0, outLen));
+  if (cleanLen === 0) {
+    return new Uint8Array(0);
+  }
+
+  const outLen = ((cleanLen * 3) >> 2) - padCount;
+  const out = new Uint8Array(outLen);
+
   let p = 0;
-  for (let i = 0; i < clean.length; i += 4) {
-    const c0 = B64_CHARS.indexOf(clean[i]);
-    const c1 = B64_CHARS.indexOf(clean[i + 1]);
-    const c2 = clean[i + 2] === '=' ? 0 : B64_CHARS.indexOf(clean[i + 2]);
-    const c3 = clean[i + 3] === '=' ? 0 : B64_CHARS.indexOf(clean[i + 3]);
+  let i = 0;
+  while (p < outLen) {
+    let v = -2;
+    while (v === -2) v = B64_DECODE_LUT[b64.charCodeAt(i++)];
+    const c0 = v;
+
+    v = -2;
+    while (v === -2) v = B64_DECODE_LUT[b64.charCodeAt(i++)];
+    const c1 = v;
+
+    v = -2;
+    while (v === -2) v = B64_DECODE_LUT[b64.charCodeAt(i++)];
+    const c2 = v === -3 ? 0 : v;
+
+    v = -2;
+    while (v === -2) v = B64_DECODE_LUT[b64.charCodeAt(i++)];
+    const c3 = v === -3 ? 0 : v;
+
     const n = (c0 << 18) | (c1 << 12) | (c2 << 6) | c3;
-    if (p < outLen) out[p++] = (n >> 16) & 0xff;
+    out[p++] = (n >> 16) & 0xff;
     if (p < outLen) out[p++] = (n >> 8) & 0xff;
     if (p < outLen) out[p++] = n & 0xff;
   }
+
   return out;
 }
 
