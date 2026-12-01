@@ -3,7 +3,9 @@ import {
   ActivityIndicator,
   Alert,
   Image,
+  KeyboardAvoidingView,
   Modal,
+  Platform,
   ScrollView,
   StyleSheet,
   Text,
@@ -19,6 +21,7 @@ import { capsule, concentric, corner, hairline, radius, useTheme } from '../them
 import { useTranslation } from '../i18n';
 import type { DocumentPage, PageAnnotation, SavedSignature, StrokePoint } from '../types';
 import { imagePipeline, signatureRepository } from '../services';
+import { UndoStack } from '../utils/undoStack';
 
 const INK_COLORS = ['#0B2E6B', '#111111', '#D91E2A', '#0D7A3E'];
 
@@ -108,6 +111,45 @@ export const SignatureAnnotationModal: React.FC<SignatureAnnotationModalProps> =
   const [previewLayout, setPreviewLayout] = useState({ width: 260, height: 368 });
   const dragOriginRef = useRef<{ id: string; startPageX: number; startPageY: number; origX: number; origY: number } | null>(null);
 
+  const undoStackRef = useRef<UndoStack<PageAnnotation[]>>(new UndoStack<PageAnnotation[]>([]));
+  const [canUndo, setCanUndo] = useState(false);
+  const [canRedo, setCanRedo] = useState(false);
+  const [isDraggingAnnotation, setIsDraggingAnnotation] = useState(false);
+  const annotationsRef = useRef<PageAnnotation[]>([]);
+
+  React.useEffect(() => {
+    annotationsRef.current = annotations;
+  }, [annotations]);
+
+  const syncUndoState = useCallback(() => {
+    setCanUndo(undoStackRef.current.canUndo);
+    setCanRedo(undoStackRef.current.canRedo);
+  }, []);
+
+  const pushAnnotations = useCallback((next: PageAnnotation[]) => {
+    undoStackRef.current.push(next);
+    setAnnotations(next);
+    syncUndoState();
+  }, [syncUndoState]);
+
+  const handleUndo = useCallback(() => {
+    const prev = undoStackRef.current.undo();
+    if (prev !== null) {
+      setAnnotations(prev);
+      setSelectedId(prev[prev.length - 1]?.id ?? null);
+      syncUndoState();
+    }
+  }, [syncUndoState]);
+
+  const handleRedo = useCallback(() => {
+    const next = undoStackRef.current.redo();
+    if (next !== null) {
+      setAnnotations(next);
+      setSelectedId(next[next.length - 1]?.id ?? null);
+      syncUndoState();
+    }
+  }, [syncUndoState]);
+
   const loadSignatures = useCallback(async () => {
     try {
       const list = await signatureRepository.getAll();
@@ -120,6 +162,9 @@ export const SignatureAnnotationModal: React.FC<SignatureAnnotationModalProps> =
   const handleModalShow = useCallback(() => {
     void loadSignatures();
     const initial = page?.annotations ? [...page.annotations] : [];
+    undoStackRef.current.clear(initial);
+    setCanUndo(false);
+    setCanRedo(false);
     setAnnotations(initial);
     setSelectedId(initial[initial.length - 1]?.id ?? null);
     setDrawingPadOpen(!page);
@@ -153,6 +198,7 @@ export const SignatureAnnotationModal: React.FC<SignatureAnnotationModalProps> =
 
   const handleAnnotationTouchStart = (ann: PageAnnotation, evt: GestureResponderEvent) => {
     setSelectedId(ann.id);
+    setIsDraggingAnnotation(true);
     dragOriginRef.current = {
       id: ann.id,
       startPageX: evt.nativeEvent.pageX,
@@ -181,6 +227,8 @@ export const SignatureAnnotationModal: React.FC<SignatureAnnotationModalProps> =
 
   const handleAnnotationTouchEnd = () => {
     dragOriginRef.current = null;
+    setIsDraggingAnnotation(false);
+    pushAnnotations(annotationsRef.current);
   };
 
   const insertSignatureAnnotation = (sig: SavedSignature) => {
@@ -200,7 +248,7 @@ export const SignatureAnnotationModal: React.FC<SignatureAnnotationModalProps> =
       strokes: sig.strokes.length > 0 ? sig.strokes : undefined,
       imagePngBase64: sig.imagePngBase64 ?? undefined,
     };
-    setAnnotations((prev) => [...prev, newAnn]);
+    pushAnnotations([...annotationsRef.current, newAnn]);
     setSelectedId(newAnn.id);
     setDrawingPadOpen(false);
   };
@@ -285,7 +333,7 @@ export const SignatureAnnotationModal: React.FC<SignatureAnnotationModalProps> =
       opacity: 0.92,
       text: dateStr,
     };
-    setAnnotations((prev) => [...prev, newAnn]);
+    pushAnnotations([...annotationsRef.current, newAnn]);
     setSelectedId(newAnn.id);
   };
 
@@ -304,7 +352,7 @@ export const SignatureAnnotationModal: React.FC<SignatureAnnotationModalProps> =
       opacity: 1,
       text: clean,
     };
-    setAnnotations((prev) => [...prev, newAnn]);
+    pushAnnotations([...annotationsRef.current, newAnn]);
     setSelectedId(newAnn.id);
     setCustomText('');
     setTextModalOpen(false);
@@ -324,13 +372,54 @@ export const SignatureAnnotationModal: React.FC<SignatureAnnotationModalProps> =
       strokeWidth: 0.028,
       strokes: [[{ x: 0.02, y: 0.5 }, { x: 0.98, y: 0.5 }]],
     };
-    setAnnotations((prev) => [...prev, newAnn]);
+    pushAnnotations([...annotationsRef.current, newAnn]);
     setSelectedId(newAnn.id);
+  };
+
+  const handleAddRedaction = () => {
+    const newAnn: PageAnnotation = {
+      id: createAnnotationId(),
+      type: 'redaction',
+      x: 0.15,
+      y: 0.35,
+      width: 0.5,
+      height: 0.05,
+      rotation: 0,
+      color: '#000000',
+      opacity: 1,
+    };
+    pushAnnotations([...annotationsRef.current, newAnn]);
+    setSelectedId(newAnn.id);
+  };
+
+  const handleAddPen = () => {
+    const newAnn: PageAnnotation = {
+      id: createAnnotationId(),
+      type: 'pen',
+      x: 0.2,
+      y: 0.4,
+      width: 0.35,
+      height: 0.06,
+      rotation: 0,
+      color: sigColor,
+      opacity: 1,
+      strokeWidth: 0.006,
+      strokes: [[{ x: 0.05, y: 0.5 }, { x: 0.95, y: 0.5 }]],
+    };
+    pushAnnotations([...annotationsRef.current, newAnn]);
+    setSelectedId(newAnn.id);
+  };
+
+  const handleClearAll = () => {
+    if (annotationsRef.current.length === 0) return;
+    pushAnnotations([]);
+    setSelectedId(null);
   };
 
   const updateSelected = (updater: (a: PageAnnotation) => PageAnnotation) => {
     if (!selectedId) return;
-    setAnnotations((prev) => prev.map((a) => (a.id === selectedId ? updater(a) : a)));
+    const next = annotationsRef.current.map((a) => (a.id === selectedId ? updater(a) : a));
+    pushAnnotations(next);
   };
 
   const handleFinishPageAnnotations = async () => {
@@ -357,25 +446,32 @@ export const SignatureAnnotationModal: React.FC<SignatureAnnotationModalProps> =
         if (!saving) onClose();
       }}
     >
-      <View style={[styles.container, { backgroundColor: colors.background }]}>
-        {/* Header */}
-        <View style={[styles.header, { borderBottomColor: colors.borderLight }]}>
-          <TouchableOpacity disabled={saving} onPress={onClose} style={styles.headerBtn}>
-            <Text style={[typography.body, { color: colors.primary }]}>{t.common.cancel}</Text>
-          </TouchableOpacity>
-          <Text style={[typography.headline, styles.headerTitle, { color: colors.textPrimary }]}>
-            {page ? t.annotations.title : t.annotations.manageSignatures}
-          </Text>
-          <View style={[styles.headerBtn, { alignItems: 'flex-end' }]}>
-            {page ? (
-              <TouchableOpacity disabled={saving} onPress={() => void handleFinishPageAnnotations()}>
-                <Text style={[typography.bodyBold, { color: colors.primary }]}>{t.common.save}</Text>
-              </TouchableOpacity>
-            ) : null}
+      <KeyboardAvoidingView
+        behavior={Platform.OS === 'ios' ? 'padding' : undefined}
+        style={{ flex: 1 }}
+      >
+        <View style={[styles.container, { backgroundColor: colors.background }]}>
+          {/* Header */}
+          <View style={[styles.header, { borderBottomColor: colors.borderLight }]}>
+            <TouchableOpacity disabled={saving} onPress={onClose} style={styles.headerBtn}>
+              <Text style={[typography.body, { color: colors.primary }]}>{t.common.cancel}</Text>
+            </TouchableOpacity>
+            <Text style={[typography.headline, styles.headerTitle, { color: colors.textPrimary }]}>
+              {page ? t.annotations.title : t.annotations.manageSignatures}
+            </Text>
+            <View style={[styles.headerBtn, { alignItems: 'flex-end' }]}>
+              {page ? (
+                <TouchableOpacity disabled={saving} onPress={() => void handleFinishPageAnnotations()}>
+                  <Text style={[typography.bodyBold, { color: colors.primary }]}>{t.common.save}</Text>
+                </TouchableOpacity>
+              ) : null}
+            </View>
           </View>
-        </View>
 
-        <ScrollView contentContainerStyle={{ padding: spacing.base, paddingBottom: 48 }}>
+          <ScrollView
+            contentContainerStyle={{ padding: spacing.base, paddingBottom: 48 }}
+            scrollEnabled={!isDraggingAnnotation}
+          >
           {/* Visual Signature Disclaimer */}
           <View style={[styles.disclaimerBanner, { backgroundColor: colors.surfaceSubdued }]}>
             <Icon name="info.circle" size={16} color={colors.textSecondary} />
@@ -387,6 +483,41 @@ export const SignatureAnnotationModal: React.FC<SignatureAnnotationModalProps> =
           {/* Interactive Page Preview when editing a page */}
           {page ? (
             <View style={{ alignItems: 'center', marginVertical: 12 }}>
+              <View style={styles.undoRedoRow}>
+                <TouchableOpacity
+                  disabled={!canUndo}
+                  onPress={handleUndo}
+                  style={[styles.undoBtn, { opacity: canUndo ? 1 : 0.3 }]}
+                  accessibilityRole="button"
+                  accessibilityLabel={t.annotations.undo}
+                >
+                  <Icon name="arrow.uturn.backward" size={20} color={colors.textPrimary} />
+                </TouchableOpacity>
+                <TouchableOpacity
+                  disabled={!canRedo}
+                  onPress={handleRedo}
+                  style={[styles.undoBtn, { opacity: canRedo ? 1 : 0.3 }]}
+                  accessibilityRole="button"
+                  accessibilityLabel={t.annotations.redo}
+                >
+                  <Icon name="arrow.uturn.forward" size={20} color={colors.textPrimary} />
+                </TouchableOpacity>
+                <View style={{ flex: 1 }} />
+                {annotations.length > 0 ? (
+                  <TouchableOpacity
+                    onPress={handleClearAll}
+                    style={styles.clearAllBtn}
+                    accessibilityRole="button"
+                    accessibilityLabel={t.annotations.clearAll}
+                  >
+                    <Icon name="trash" size={16} color={colors.danger} />
+                    <Text style={[typography.caption1, { color: colors.danger, marginLeft: 4 }]}>
+                      {t.annotations.clearAll}
+                    </Text>
+                  </TouchableOpacity>
+                ) : null}
+              </View>
+
               <View
                 style={[styles.pagePreviewBox, { borderColor: colors.cardBorder, backgroundColor: colors.surface }]}
                 onLayout={(e) => {
@@ -422,10 +553,26 @@ export const SignatureAnnotationModal: React.FC<SignatureAnnotationModalProps> =
                           height: `${ann.height * 100}%`,
                           borderColor: isSel ? colors.primary : 'transparent',
                           backgroundColor:
-                            ann.type === 'highlighter' ? 'rgba(255, 223, 0, 0.36)' : 'transparent',
+                            ann.type === 'redaction'
+                              ? '#000000'
+                              : ann.type === 'highlighter'
+                              ? 'rgba(255, 223, 0, 0.36)'
+                              : 'transparent',
                           transform: [{ rotate: `${ann.rotation}deg` }],
                         },
                       ]}
+                      accessibilityRole="adjustable"
+                      accessibilityLabel={
+                        ann.type === 'redaction'
+                          ? t.annotations.redaction
+                          : ann.type === 'highlighter'
+                          ? t.annotations.addHighlighter
+                          : ann.type === 'pen'
+                          ? t.annotations.addPen
+                          : ann.type === 'signature'
+                          ? t.annotations.defaultSignatureName
+                          : ann.text || ''
+                      }
                     >
                       {ann.imagePngBase64 ? (
                         <Image
@@ -466,6 +613,8 @@ export const SignatureAnnotationModal: React.FC<SignatureAnnotationModalProps> =
                 <TouchableOpacity
                   onPress={() => setDrawingPadOpen(true)}
                   style={[styles.toolChip, { backgroundColor: colors.primarySubdued }]}
+                  accessibilityRole="button"
+                  accessibilityLabel={t.annotations.insertSignature}
                 >
                   <Icon name="signature" size={16} color={colors.primary} />
                   <Text style={[typography.caption1, { color: colors.primary, fontWeight: '600', marginLeft: 5 }]}>
@@ -473,8 +622,43 @@ export const SignatureAnnotationModal: React.FC<SignatureAnnotationModalProps> =
                   </Text>
                 </TouchableOpacity>
                 <TouchableOpacity
+                  onPress={handleAddRedaction}
+                  style={[styles.toolChip, { backgroundColor: colors.surfaceSubdued }]}
+                  accessibilityRole="button"
+                  accessibilityLabel={t.annotations.addRedaction}
+                >
+                  <Icon name="eye.slash" size={15} color={colors.textPrimary} />
+                  <Text style={[typography.caption1, { color: colors.textPrimary, marginLeft: 5 }]}>
+                    {t.annotations.addRedaction}
+                  </Text>
+                </TouchableOpacity>
+                <TouchableOpacity
+                  onPress={handleAddPen}
+                  style={[styles.toolChip, { backgroundColor: colors.surfaceSubdued }]}
+                  accessibilityRole="button"
+                  accessibilityLabel={t.annotations.addPen}
+                >
+                  <Icon name="pencil" size={15} color={colors.textPrimary} />
+                  <Text style={[typography.caption1, { color: colors.textPrimary, marginLeft: 5 }]}>
+                    {t.annotations.addPen}
+                  </Text>
+                </TouchableOpacity>
+                <TouchableOpacity
+                  onPress={handleAddHighlighter}
+                  style={[styles.toolChip, { backgroundColor: colors.surfaceSubdued }]}
+                  accessibilityRole="button"
+                  accessibilityLabel={t.annotations.addHighlighter}
+                >
+                  <Icon name="highlighter" size={15} color={colors.textPrimary} />
+                  <Text style={[typography.caption1, { color: colors.textPrimary, marginLeft: 5 }]}>
+                    {t.annotations.addHighlighter}
+                  </Text>
+                </TouchableOpacity>
+                <TouchableOpacity
                   onPress={handleAddDateStamp}
                   style={[styles.toolChip, { backgroundColor: colors.surfaceSubdued }]}
+                  accessibilityRole="button"
+                  accessibilityLabel={t.annotations.addDateStamp}
                 >
                   <Icon name="calendar" size={15} color={colors.textPrimary} />
                   <Text style={[typography.caption1, { color: colors.textPrimary, marginLeft: 5 }]}>
@@ -484,22 +668,24 @@ export const SignatureAnnotationModal: React.FC<SignatureAnnotationModalProps> =
                 <TouchableOpacity
                   onPress={() => setTextModalOpen(true)}
                   style={[styles.toolChip, { backgroundColor: colors.surfaceSubdued }]}
+                  accessibilityRole="button"
+                  accessibilityLabel={t.annotations.addText}
                 >
                   <Icon name="textformat" size={15} color={colors.textPrimary} />
                   <Text style={[typography.caption1, { color: colors.textPrimary, marginLeft: 5 }]}>
                     {t.annotations.addText}
                   </Text>
                 </TouchableOpacity>
-                <TouchableOpacity
-                  onPress={handleAddHighlighter}
-                  style={[styles.toolChip, { backgroundColor: colors.surfaceSubdued }]}
-                >
-                  <Icon name="highlighter" size={15} color={colors.textPrimary} />
-                  <Text style={[typography.caption1, { color: colors.textPrimary, marginLeft: 5 }]}>
-                    {t.annotations.addHighlighter}
-                  </Text>
-                </TouchableOpacity>
               </View>
+
+              {annotations.some((a) => a.type === 'redaction') ? (
+                <View style={[styles.redactionNotice, { backgroundColor: colors.surfaceSubdued }]}>
+                  <Icon name="lock.shield" size={15} color={colors.textSecondary} />
+                  <Text style={[typography.caption2, { color: colors.textSecondary, marginLeft: 6, flex: 1 }]}>
+                    {t.annotations.redactionNotice}
+                  </Text>
+                </View>
+              ) : null}
 
               {/* Selected Annotation Transform Controls */}
               {selectedAnn ? (
@@ -543,10 +729,13 @@ export const SignatureAnnotationModal: React.FC<SignatureAnnotationModalProps> =
                     </TouchableOpacity>
                     <TouchableOpacity
                       onPress={() => {
-                        setAnnotations((prev) => prev.filter((a) => a.id !== selectedAnn.id));
+                        const next = annotationsRef.current.filter((a) => a.id !== selectedAnn.id);
+                        pushAnnotations(next);
                         setSelectedId(null);
                       }}
                       style={[styles.iconPill, { backgroundColor: colors.surfaceSubdued }]}
+                      accessibilityRole="button"
+                      accessibilityLabel={t.annotations.removeSelected}
                     >
                       <Icon name="trash" size={16} color={colors.danger} />
                     </TouchableOpacity>
@@ -767,7 +956,8 @@ export const SignatureAnnotationModal: React.FC<SignatureAnnotationModalProps> =
             </View>
           ) : null}
         </ScrollView>
-      </View>
+        </View>
+      </KeyboardAvoidingView>
     </Modal>
   );
 };
@@ -849,6 +1039,35 @@ const styles = StyleSheet.create({
     ...capsule(40),
     alignItems: 'center',
     justifyContent: 'center',
+  },
+  undoRedoRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    width: '100%',
+    paddingHorizontal: 4,
+    marginBottom: 8,
+  },
+  undoBtn: {
+    minWidth: 44,
+    minHeight: 44,
+    justifyContent: 'center',
+    alignItems: 'center',
+    padding: 6,
+  },
+  clearAllBtn: {
+    minHeight: 44,
+    flexDirection: 'row',
+    alignItems: 'center',
+    paddingHorizontal: 8,
+  },
+  redactionNotice: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    paddingHorizontal: 12,
+    paddingVertical: 8,
+    ...corner(radius.sm),
+    marginTop: 10,
+    width: '100%',
   },
   card: {
     ...corner(CARD_RADIUS),

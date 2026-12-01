@@ -1,6 +1,7 @@
 import { describe, expect, it } from '@jest/globals';
 import {
   nextRotation,
+  normalizePageFormat,
   normalizeRotation,
   parseAdjustments,
   parseCorners,
@@ -38,6 +39,17 @@ describe('page state', () => {
     expect(normalizeRotation(-90)).toBe(270);
     expect(normalizeRotation('x')).toBe(0);
     expect(nextRotation(270)).toBe(0);
+  });
+
+  it('normalizes page formats including extended formats', () => {
+    expect(normalizePageFormat('a4')).toBe('a4');
+    expect(normalizePageFormat('a5') as string).toBe('a5');
+    expect(normalizePageFormat('a3') as string).toBe('a3');
+    expect(normalizePageFormat('letter')).toBe('letter');
+    expect(normalizePageFormat('legal') as string).toBe('legal');
+    expect(normalizePageFormat('auto')).toBe('auto');
+    expect(normalizePageFormat('unknown')).toBe('auto');
+    expect(normalizePageFormat(null)).toBe('auto');
   });
 
   it('render key changes with every visible parameter', () => {
