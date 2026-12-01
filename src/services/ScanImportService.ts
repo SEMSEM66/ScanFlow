@@ -1,6 +1,6 @@
 import type { FilterType, NewPageInput } from '../types';
 import { documentRepository } from './DocumentRepository';
-import { getImportContentAnalyses, importPages } from './PageRenderService';
+import { discardImportedPages, getImportContentAnalyses, importPages } from './PageRenderService';
 import { storageService } from './StorageService';
 import { haptics } from '../utils/haptics';
 
@@ -112,39 +112,55 @@ export async function saveScan(options: SaveScanOptions): Promise<SavedScan> {
   const pages = await importPages(uris, onProgress, importOptions);
   const analyses = typeof getImportContentAnalyses === 'function' ? getImportContentAnalyses(pages) : undefined;
   let result: SavedScan;
-  if (replaced) {
-    const [first, ...rest] = pages;
-    await documentRepository.replacePageSource(
-      replaced.id,
-      { originalUri: first.originalUri, proxyUri: first.proxyUri ?? null },
-      { corners: first.corners ?? null, rotation: 0, filter: replaced.filter }
-    );
-    let extraIds: string[] = [];
-    if (rest.length > 0) {
-      extraIds = await documentRepository.addPages(replaced.documentId, rest);
-      // keep the extra pages next to the retaken one
-      const data = await documentRepository.getById(replaced.documentId);
-      if (data) {
-        const order = data.pages.map((p) => p.id).filter((id) => !extraIds.includes(id));
-        order.splice(order.indexOf(replaced.id) + 1, 0, ...extraIds);
-        await documentRepository.reorderPages(replaced.documentId, order);
-      }
+  let committedCount = 0;
+  try {
+    if (options.signal?.aborted) {
+      throw new Error('Aborted');
     }
-    const pageIds = [replaced.id, ...extraIds];
-    result = { documentId: replaced.documentId, created: false, pageIds, undetectedPageIds: undetectedIds(pageIds, pages, detect) };
-  } else if (options.documentId) {
-    const pageIds = await documentRepository.addPages(options.documentId, pages);
-    result = { documentId: options.documentId, created: false, pageIds, undetectedPageIds: undetectedIds(pageIds, pages, detect) };
-  } else {
-    const doc = await documentRepository.create({
-      title,
-      titleAuto: options.titleAuto ?? true,
-      pages,
-      folderId: options.folderId ?? null,
-    });
-    const data = await documentRepository.getById(doc.id);
-    const pageIds = data ? data.pages.map((p) => p.id) : [];
-    result = { documentId: doc.id, created: true, pageIds, undetectedPageIds: undetectedIds(pageIds, pages, detect) };
+    if (replaced) {
+      const [first, ...rest] = pages;
+      await documentRepository.replacePageSource(
+        replaced.id,
+        { originalUri: first.originalUri, proxyUri: first.proxyUri ?? null },
+        { corners: first.corners ?? null, rotation: 0, filter: replaced.filter }
+      );
+      committedCount = 1;
+      let extraIds: string[] = [];
+      if (rest.length > 0) {
+        extraIds = await documentRepository.addPages(replaced.documentId, rest);
+        committedCount = pages.length;
+        // keep the extra pages next to the retaken one
+        const data = await documentRepository.getById(replaced.documentId);
+        if (data) {
+          const order = data.pages.map((p) => p.id).filter((id) => !extraIds.includes(id));
+          order.splice(order.indexOf(replaced.id) + 1, 0, ...extraIds);
+          await documentRepository.reorderPages(replaced.documentId, order);
+        }
+      }
+      const pageIds = [replaced.id, ...extraIds];
+      result = { documentId: replaced.documentId, created: false, pageIds, undetectedPageIds: undetectedIds(pageIds, pages, detect) };
+    } else if (options.documentId) {
+      const pageIds = await documentRepository.addPages(options.documentId, pages);
+      committedCount = pages.length;
+      result = { documentId: options.documentId, created: false, pageIds, undetectedPageIds: undetectedIds(pageIds, pages, detect) };
+    } else {
+      const doc = await documentRepository.create({
+        title,
+        titleAuto: options.titleAuto ?? true,
+        pages,
+        folderId: options.folderId ?? null,
+      });
+      committedCount = pages.length;
+      const data = await documentRepository.getById(doc.id);
+      const pageIds = data ? data.pages.map((p) => p.id) : [];
+      result = { documentId: doc.id, created: true, pageIds, undetectedPageIds: undetectedIds(pageIds, pages, detect) };
+    }
+  } catch (err) {
+    const uncommitted = pages.slice(committedCount);
+    if (uncommitted.length > 0 && typeof discardImportedPages === 'function') {
+      await discardImportedPages(uncommitted);
+    }
+    throw err;
   }
 
   for (const uri of uris) await storageService.deleteTempFile(uri);

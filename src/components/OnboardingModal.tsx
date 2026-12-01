@@ -47,6 +47,7 @@ export interface OnboardingModalProps {
   visible: boolean;
   mode: 'onboarding' | 'whats_new';
   onClose: () => void;
+  onDismiss?: () => void;
 }
 
 interface HighlightItem {
@@ -63,6 +64,7 @@ export const OnboardingModal: React.FC<OnboardingModalProps> = ({
   visible,
   mode,
   onClose,
+  onDismiss,
 }) => {
   const { colors, typography, spacing } = useTheme();
   const { t } = useTranslation();
@@ -125,6 +127,7 @@ export const OnboardingModal: React.FC<OnboardingModalProps> = ({
       animationType="slide"
       presentationStyle="pageSheet"
       onRequestClose={onClose}
+      onDismiss={onDismiss}
     >
       <View
         style={[

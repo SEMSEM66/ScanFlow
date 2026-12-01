@@ -18,6 +18,7 @@ const mockRepo = {
   create: jest.fn<AsyncFn>(),
 };
 const mockImportPages = jest.fn<AsyncFn>();
+const mockDiscardImportedPages = jest.fn<AsyncFn>();
 const mockGetImportContentAnalyses = jest.fn();
 const mockDeleteTempFile = jest.fn<AsyncFn>();
 const mockMoveInto = jest.fn<AsyncFn>();
@@ -33,6 +34,7 @@ jest.mock('../src/services/DocumentRepository', () => ({
 }));
 jest.mock('../src/services/PageRenderService', () => ({
   importPages: (...args: unknown[]) => mockImportPages(...args),
+  discardImportedPages: (...args: unknown[]) => mockDiscardImportedPages(...args),
   getImportContentAnalyses: (...args: unknown[]) => mockGetImportContentAnalyses(...args),
 }));
 jest.mock('../src/services/StorageService', () => ({
@@ -259,4 +261,18 @@ test('ImagePipelineService.importImage runs zero extra decodes when detect is tr
   expect(res.contentAnalysis).not.toBeNull();
   expect(res.contentAnalysis?.isLikelyBlank).toBe(true);
   expect(res.contentAnalysis?.isLikelySideways).toBe(false);
+});
+
+test('discards staged files when documentRepository.create fails after importPages succeeds', async () => {
+  const staged = imported(2);
+  mockImportPages.mockResolvedValue(staged);
+  mockRepo.create.mockRejectedValue(new Error('SQLITE_FULL'));
+
+  await expect(
+    saveScan({ uris: ['file:///cache/a.jpg', 'file:///cache/b.jpg'], detect: false, title: 'Fail' })
+  ).rejects.toThrow('SQLITE_FULL');
+
+  expect(mockDiscardImportedPages).toHaveBeenCalledTimes(1);
+  expect(mockDiscardImportedPages).toHaveBeenCalledWith(staged);
+  expect(mockDeleteTempFile).not.toHaveBeenCalled();
 });

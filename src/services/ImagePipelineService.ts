@@ -143,10 +143,12 @@ export class ImagePipelineService {
     return img;
   }
 
-  /** Frees decoded images (e.g. when leaving the editor). */
-  releaseMemory(): void {
-    this.decoded.forEach((img) => img.dispose?.());
-    this.decoded.clear();
+  /** Frees decoded images safely between queued render jobs (e.g. when leaving the editor or backgrounding). */
+  releaseMemory(): Promise<void> {
+    return this.enqueue(async () => {
+      this.decoded.forEach((img) => img.dispose?.());
+      this.decoded.clear();
+    });
   }
 
   /**
@@ -290,9 +292,13 @@ export class ImagePipelineService {
       const src = await this.decodeFile(page.proxyUri ?? page.originalUri, true);
       await yieldToUi();
       const res = this.r.render(src, this.options(page, 150, PREVIEW_LONG_SIDE));
-      await yieldToUi();
-      const b64 = this.r.encodeJpeg(res.image, PREVIEW_JPEG_QUALITY);
-      res.image.dispose?.();
+      let b64: string;
+      try {
+        await yieldToUi();
+        b64 = this.r.encodeJpeg(res.image, PREVIEW_JPEG_QUALITY);
+      } finally {
+        res.image.dispose?.();
+      }
       const uri = await storageService.writeBase64(b64, `prev_${key}`, 'jpg', 'renders');
       return { uri, key, widthPt: res.page.widthPt, heightPt: res.page.heightPt };
     });
@@ -317,8 +323,12 @@ export class ImagePipelineService {
         for (const f of todo) {
           await yieldToUi();
           const res = this.r.render(small, this.options({ ...page, filter: f }, 72, THUMB_LONG_SIDE));
-          const uri = `data:image/jpeg;base64,${this.r.encodeJpeg(res.image, 70)}`;
-          res.image.dispose?.();
+          let uri: string;
+          try {
+            uri = `data:image/jpeg;base64,${this.r.encodeJpeg(res.image, 70)}`;
+          } finally {
+            res.image.dispose?.();
+          }
           const k = renderKey(renderStateOf({ ...page, filter: f }), 'thumb');
           this.thumbCache.set(k, uri);
           out[f] = uri;
@@ -337,8 +347,12 @@ export class ImagePipelineService {
       const src = await this.decodeFile(page.originalUri, false);
       try {
         const res = this.r.render(src, this.options(page, dpi));
-        const base64 = this.r.encodeJpeg(res.image, JPEG_QUALITY[quality]);
-        res.image.dispose?.();
+        let base64: string;
+        try {
+          base64 = this.r.encodeJpeg(res.image, JPEG_QUALITY[quality]);
+        } finally {
+          res.image.dispose?.();
+        }
         return {
           base64,
           widthPt: res.page.widthPt,
@@ -446,9 +460,13 @@ export class ImagePipelineService {
           adjustments: DEFAULT_ADJUSTMENTS,
           annotations: undefined,
         });
-        await yieldToUi();
-        const base64 = this.r.encodeJpeg(res.image, OCR_JPEG_QUALITY);
-        res.image.dispose?.();
+        let base64: string;
+        try {
+          await yieldToUi();
+          base64 = this.r.encodeJpeg(res.image, OCR_JPEG_QUALITY);
+        } finally {
+          res.image.dispose?.();
+        }
         const uri = await storageService.writeTempBase64(base64, 'ocr', 'jpg');
         return { uri, widthPx: res.widthPx, heightPx: res.heightPx };
       } finally {
@@ -510,8 +528,12 @@ export class ImagePipelineService {
         if (scaled !== src) scaled.dispose?.();
         const thresholded = thresholdSignatureRgba(rgba, inkHex);
         const outImg = this.r.imageFromRgba(thresholded.data, thresholded.width, thresholded.height);
-        const pngB64 = outImg.encodeToBase64(SK.ImageFormat.PNG as never, 100);
-        outImg.dispose?.();
+        let pngB64: string;
+        try {
+          pngB64 = outImg.encodeToBase64(SK.ImageFormat.PNG as never, 100);
+        } finally {
+          outImg.dispose?.();
+        }
         const aspectRatio = Math.max(0.8, Math.min(5.0, thresholded.width / Math.max(1, thresholded.height)));
         return { imagePngBase64: pngB64, aspectRatio };
       } finally {

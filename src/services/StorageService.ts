@@ -5,7 +5,7 @@ import { safeWarn } from '../utils/safeLog';
 /** Sub-directories below scanflow/ (originals stay in the root for v1 compatibility). */
 export type StorageArea = 'proxies' | 'renders';
 
-class StorageService {
+export class StorageService {
   private baseDir: string = `${FileSystem.documentDirectory || ''}scanflow/`;
 
   /** Temporary export files (PDF/JPG) – cleared by iOS when space is needed. */
@@ -166,13 +166,67 @@ class StorageService {
   private async dirSize(dir: string): Promise<number> {
     const entries = await FileSystem.readDirectoryAsync(dir);
     let total = 0;
-    for (const name of entries) {
-      const info = await FileSystem.getInfoAsync(`${dir}${name}`);
-      if (!info.exists) continue;
-      if (info.isDirectory) total += await this.dirSize(`${dir}${name}/`);
-      else total += info.size ?? 0;
+    const CHUNK_SIZE = 16;
+    for (let i = 0; i < entries.length; i += CHUNK_SIZE) {
+      const chunk = entries.slice(i, i + CHUNK_SIZE);
+      const infos = await Promise.all(
+        chunk.map(async (name) => ({
+          name,
+          info: await FileSystem.getInfoAsync(`${dir}${name}`),
+        }))
+      );
+      for (const { name, info } of infos) {
+        if (!info.exists) continue;
+        if (info.isDirectory) total += await this.dirSize(`${dir}${name}/`);
+        else total += info.size ?? 0;
+      }
     }
     return total;
+  }
+
+  /**
+   * Removes orphaned preview renders from `scanflow/renders/` that are not
+   * referenced by any active page/document and are older than `minAgeMs`.
+   * Strictly scoped to `renders/` via `isSafeStoredPath`.
+   */
+  async pruneOrphanRenders(
+    activePreviewUris: ReadonlySet<string>,
+    minAgeMs = 5 * 60 * 1000
+  ): Promise<number> {
+    if (!FileSystem.documentDirectory) return 0;
+    const rendersDir = this.areaDir('renders');
+    try {
+      const dirInfo = await FileSystem.getInfoAsync(rendersDir);
+      if (!dirInfo.exists || !dirInfo.isDirectory) return 0;
+      const entries = await FileSystem.readDirectoryAsync(rendersDir);
+      const nowMs = Date.now();
+      let deleted = 0;
+
+      for (const name of entries) {
+        const candidate = `${rendersDir}${name}`;
+        if (!isSafeStoredPath(candidate, rendersDir)) {
+          safeWarn('[StorageService] Blocked unsafe orphan render path:', candidate);
+          continue;
+        }
+        if (activePreviewUris.has(candidate)) continue;
+
+        const info = await FileSystem.getInfoAsync(candidate);
+        if (!info.exists || info.isDirectory) continue;
+
+        if (typeof info.modificationTime !== 'number' || !Number.isFinite(info.modificationTime)) {
+          continue;
+        }
+        if (nowMs - info.modificationTime * 1000 < minAgeMs) continue;
+
+        await FileSystem.deleteAsync(candidate, { idempotent: true });
+        deleted += 1;
+      }
+
+      return deleted;
+    } catch (err) {
+      safeWarn('[StorageService] Failed to prune orphan renders:', err);
+      return 0;
+    }
   }
 
   /** Removes temporary export files (PDF/JPG), leftover OCR page images, and backup staging archives. */
