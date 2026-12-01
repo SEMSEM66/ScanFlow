@@ -292,7 +292,7 @@ describe('readZip hardening (SEC-4)', () => {
       expect(() => readZip(buildZip([{ name, data: 'x' }]))).toThrow('Unsafe ZIP entry path');
     }
     // a raw backslash inside the stored name (buildZip would rewrite it, so patch the bytes)
-    const zip = buildZip([{ name: 'a|b', data: 'x' }]);
+    const zip = buildZip([{ name: 'a|b', data: 'x' }], new Date('2026-01-01T00:00:00Z'));
     const at = Array.from(zip).indexOf('|'.charCodeAt(0));
     zip[at] = '\\'.charCodeAt(0);
     expect(() => readZip(zip)).toThrow('Unsafe ZIP entry path');
