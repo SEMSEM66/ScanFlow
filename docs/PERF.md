@@ -119,4 +119,4 @@ Measured on Node v24 `DatabaseSync` with real schema, indexes, realistic German 
   - Common 5,000-hit infix (`"rechnung"`): `FTS5 trigram` **43.056 ms** vs `LIKE` **17.832 ms** (**2.4x slower** due to trigram posting-list intersection across 5k rows).
   - 1–2 char queries (`"AB"`, `"EU"`): `FTS5 trigram` returns **0 hits** (requires `< 3` char `LIKE` fallback). Result: `PERF-1` FTS5 deferred per `docs/DECISIONS.md` D4.
 - **Zero-Extra-Decode `blankAndOrientation` Wiring (`r3-imaging-viewer`, `ImagePipelineService.ts`):**
-  - `analyzePageContent()` reuses `detectOn`'s already-decoded 400 px RGBA buffer (when `detect: true`) or the 2-entry `decoded` LRU cache (when `detect: false`), adding `< 1.5 ms` per page with **0 extra `decodeFile` disk reads** (`verified by tests` in `__tests__/scanImport.test.ts`).
+  - `analyzePageContent()` reuses `detectOn`'s already-decoded 400 px RGBA buffer (when `detect: true`) or the 2-entry `decoded` LRU cache (when `detect: false`), with **0 extra `decodeFile` disk reads** (`verified by tests` in `__tests__/scanImport.test.ts`; on-device latency `UNVERIFIED (needs iPhone)`).

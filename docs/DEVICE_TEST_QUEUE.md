@@ -123,7 +123,7 @@ Grouped by feature. Per item:
   - Result: `UNVERIFIED (needs iPhone)`
 - [ ] **17. Eigene Tag-Regeln & Namensvorlage in Einstellungen**
   - Where: Sideloaded IPA (mit OCR)
-  - Steps: `"Einstellungen"` -> `"Intelligente Benennung"` -> unter `"Eigene Tag-Regeln"` ein Schlüsselwort (mind. 2 Zeichen) + Tag über `"Regel hinzufügen"` speichern und eine passende Seite scannen.
+  - Steps: `"Einstellungen"` -> `"Dateibenennung"` -> unter `"Eigene Tag-Regeln"` ein Schlüsselwort (mind. 2 Zeichen) + Tag über `"Regel hinzufügen"` speichern und eine passende Seite scannen.
   - Expected: Die Tastatur überdeckt Eingabefelder nicht; erkannte Schlüsselwörter fügen den definierten Tag automatisch hinzu, ohne manuelle Tags zu überschreiben.
   - Result: `UNVERIFIED (needs iPhone)`
 
@@ -140,7 +140,7 @@ Grouped by feature. Per item:
   - Result: `UNVERIFIED (needs iPhone)`
 
 ### Markierungen, Export-Chips & Werkzeug-Kacheln (`r3-annotations-export`, `r3-imaging-viewer`)
-- [ ] **20. Querformat-Markierung, rote/dunkle Schwärzungs-Kontur & Export-Chips**
+- [ ] **20. Querformat-Markierung, Schwärzungs-Kontur & Export-Chips**
   - Where: Expo Go oder IPA
   - Steps: (a) Eine Querformat-/Ausweis-Seite in `"Markieren & Unterschrift"` öffnen, auf dunklem Bereich schwärzen und eine Notiz ziehen. (b) `"Exportieren"` öffnen -> Mail-Größen-Chips prüfen. (c) `"Werkzeuge"` öffnen und Layout prüfen.
   - Expected: Das Querformatbild wird nicht verzerrt, die Schwärzungsbox zeigt eine feine helle Kontur auf dunklem Hintergrund, alle Farb-Punkte und Export-Chips sind >= 44 pt groß und umbrechen sauber ohne Abschneiden auf schmalen iPhones.
