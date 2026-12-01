@@ -125,7 +125,7 @@ describe('Mail-size budget rendering & proxy integrity (__tests__/pdfBudgetAndRa
     expect(makeProxySpy).toHaveBeenCalledWith(origUri, expect.any(Number), expect.any(Number));
   });
 
-  it('generates a multi-page PDF fitting within mail-size limit (2 MB preset)', async () => {
+  it('generates a multi-page OCR PDF fitting within mail-size limit with constant text-layer overhead', async () => {
     const { Skia } = await loadHeadlessSkia();
     const pipeline = new ImagePipelineService(Skia);
 
@@ -153,21 +153,37 @@ describe('Mail-size budget rendering & proxy integrity (__tests__/pdfBudgetAndRa
     });
 
     const pages = [makePage(1), makePage(2), makePage(3)];
-    const plan = planMailBudget(pages.length, 2 * 1024 * 1024, { hasTextLayer: true, hasPassword: false });
+    const targetBytes = 400 * 1024; // Tight 400 KB budget across 3 OCR'd pages
+    const plan = planMailBudget(pages.length, targetBytes, { hasTextLayer: true, hasPassword: false });
+    const constantOverhead =
+      plan.pdfOverheadBytes + plan.encryptionOverheadBytes + plan.textLayerOverheadBytes;
+
+    const ocrLines = [
+      {
+        text: 'Rechnung Müller Großhandel 120 €',
+        confidence: 0.99,
+        box: { x: 0.1, y: 0.1, w: 0.7, h: 0.03 },
+        words: [
+          { text: 'Rechnung', box: { x: 0.1, y: 0.1, w: 0.2, h: 0.03 } },
+          { text: 'Mu\u0308ller', box: { x: 0.32, y: 0.1, w: 0.15, h: 0.03 } },
+          { text: 'GROẞHANDEL', box: { x: 0.49, y: 0.1, w: 0.22, h: 0.03 } },
+          { text: '120€', box: { x: 0.73, y: 0.1, w: 0.07, h: 0.03 } },
+        ],
+      },
+    ];
 
     let usedBytes = 0;
     const doc = await buildPdf(
       pages.length,
       async (i) => {
         const remainingPages = pages.length - i;
-        const overhead = plan.pdfOverheadBytes + (remainingPages * 25 * 1024);
         const dynamicBudget = Math.max(
           30 * 1024,
-          Math.floor((plan.maxBytes * 0.95 - overhead - usedBytes) / remainingPages)
+          Math.floor((plan.maxBytes * 0.95 - constantOverhead - usedBytes) / remainingPages)
         );
         const r = await pipeline.renderForExportBudget(pages[i], dynamicBudget, plan.plannedDpi, plan.plannedQuality);
         usedBytes += Math.round((r.base64.length * 3) / 4);
-        return { jpeg: r.base64, widthPt: r.widthPt, heightPt: r.heightPt };
+        return { jpeg: r.base64, widthPt: r.widthPt, heightPt: r.heightPt, text: ocrLines };
       },
       {
         title: 'Rechnung',
@@ -176,7 +192,7 @@ describe('Mail-size budget rendering & proxy integrity (__tests__/pdfBudgetAndRa
     );
 
     const pdfBytes = await doc.save();
-    expect(pdfBytes.byteLength).toBeLessThanOrEqual(2 * 1024 * 1024);
+    expect(pdfBytes.byteLength).toBeLessThanOrEqual(targetBytes);
 
     const loaded = await PDFDocument.load(pdfBytes);
     expect(loaded.getPageCount()).toBe(3);

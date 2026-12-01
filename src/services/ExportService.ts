@@ -135,8 +135,8 @@ export class ExportService {
           const remainingPages = pages.length - i;
           const overhead =
             plan.pdfOverheadBytes +
-            (opts.password ? plan.encryptionOverheadBytes : 0) +
-            (opts.textForPage ? remainingPages * 25 * 1024 : 0);
+            plan.encryptionOverheadBytes +
+            plan.textLayerOverheadBytes;
           const dynamicBudget = Math.max(
             30 * 1024,
             Math.floor((plan.maxBytes * 0.95 - overhead - usedImageBytes) / remainingPages)

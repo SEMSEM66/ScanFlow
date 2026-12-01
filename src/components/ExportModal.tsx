@@ -513,13 +513,13 @@ const styles = StyleSheet.create({
     flexDirection: 'row',
     alignItems: 'center',
     paddingHorizontal: 12,
-    height: 44,
+    paddingVertical: 8,
+    minHeight: 44,
     borderWidth: hairline,
     ...corner(radius.sm),
   },
   textInput: {
     flex: 1,
-    height: '100%',
     paddingRight: 8,
   },
   watermarkRow: {

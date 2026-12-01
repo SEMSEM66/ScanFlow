@@ -201,9 +201,14 @@ export class ImagePipelineService {
         return { originalUri: page.originalUri, proxyUri: page.proxyUri, changed: false };
       }
       const img = await this.decodeFile(page.originalUri, false);
-      const width = img.width();
-      const height = img.height();
-      img.dispose?.();
+      let width: number;
+      let height: number;
+      try {
+        width = img.width();
+        height = img.height();
+      } finally {
+        if (!this.decoded.has(page.originalUri)) img.dispose?.();
+      }
       const proxyUri = await this.makeProxy(page.originalUri, width, height);
       return { originalUri: page.originalUri, proxyUri, changed: proxyUri !== page.proxyUri };
     });
@@ -321,10 +326,13 @@ export class ImagePipelineService {
   ): Promise<RenderedPage> {
     return this.enqueue(async () => {
       const src = await this.decodeFile(page.originalUri, false);
+      let resImg: SkImage | null = null;
+      let curImg: SkImage | null = null;
       try {
         let currentDpi = Math.max(72, initialDpi);
         const res = this.r.render(src, this.options(page, currentDpi));
-        let curImg = res.image;
+        resImg = res.image;
+        curImg = res.image;
         let curW = res.widthPx;
         let curH = res.heightPx;
         let quality = Math.max(38, Math.min(95, Math.round(initialQuality)));
@@ -348,7 +356,7 @@ export class ImagePipelineService {
             Math.round(Math.max(res.page.widthPt, res.page.heightPt) * (currentDpi / 72))
           );
           const scaled = this.r.downscale(curImg, maxLong);
-          if (curImg !== res.image) curImg.dispose?.();
+          if (curImg !== resImg) curImg.dispose?.();
           curImg = scaled;
           curW = curImg.width();
           curH = curImg.height();
@@ -364,11 +372,6 @@ export class ImagePipelineService {
           }
         }
 
-        if (curImg !== res.image) {
-          curImg.dispose?.();
-        }
-        res.image.dispose?.();
-
         return {
           base64,
           widthPt: res.page.widthPt,
@@ -378,6 +381,8 @@ export class ImagePipelineService {
           dpi: currentDpi,
         };
       } finally {
+        if (curImg && curImg !== resImg) curImg.dispose?.();
+        resImg?.dispose?.();
         if (!this.decoded.has(page.originalUri)) src.dispose?.();
       }
     });
