@@ -19,8 +19,8 @@ import {
 import { RENDER_VERSION } from '../src/imaging/pageState';
 
 describe('M2 annotations & signatures (pure logic)', () => {
-  it('bumps RENDER_VERSION to 2 for schema v4 annotation support', () => {
-    expect(RENDER_VERSION).toBe(2);
+  it('bumps RENDER_VERSION to 3 for schema v4 annotation and redaction support', () => {
+    expect(RENDER_VERSION).toBe(3);
   });
 
   it('round-trips valid annotations and drops invalid ones', () => {

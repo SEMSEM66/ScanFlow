@@ -73,7 +73,7 @@ interface LoadedArchive {
 }
 
 function backupDir(): string {
-  const dir = (storageService as { backupTempDir?: string }).backupTempDir;
+  const dir = storageService.backupTempDir;
   return dir ?? `${FileSystem.cacheDirectory ?? ''}scanflow-backups/`;
 }
 

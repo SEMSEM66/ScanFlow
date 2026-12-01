@@ -29,7 +29,7 @@ export async function ensurePagePreview(pageId: string): Promise<DocumentPage | 
 
   const promise = (async () => {
     try {
-      await (documentRepository as { waitForPageWrites?: (id: string) => Promise<void> }).waitForPageWrites?.(pageId);
+      await documentRepository.waitForPageWrites(pageId);
       let page = await documentRepository.getPage(pageId);
       if (!page) return null;
       if (!page.proxyUri || !(await storageService.exists(page.proxyUri))) {

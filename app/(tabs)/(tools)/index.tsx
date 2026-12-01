@@ -47,6 +47,7 @@ export default function ToolsScreen() {
   const [idCardModalVisible, setIdCardModalVisible] = useState(false);
   const [sigModalVisible, setSigModalVisible] = useState(false);
   const pendingDocRef = useRef<Document | null>(null);
+  const pendingIdCardDocIdRef = useRef<string | null>(null);
 
   const loadDocuments = useCallback(async () => {
     try {
@@ -562,11 +563,21 @@ export default function ToolsScreen() {
 
       <IdCardScannerModal
         visible={idCardModalVisible}
-        onClose={() => setIdCardModalVisible(false)}
+        onClose={() => {
+          pendingIdCardDocIdRef.current = null;
+          setIdCardModalVisible(false);
+        }}
         onCreated={(docId) => {
+          pendingIdCardDocIdRef.current = docId;
           setIdCardModalVisible(false);
           void loadDocuments();
-          router.push(`/document/${docId}` as any);
+        }}
+        onDismiss={() => {
+          const docId = pendingIdCardDocIdRef.current;
+          pendingIdCardDocIdRef.current = null;
+          if (docId) {
+            router.push(`/document/${docId}` as any);
+          }
         }}
       />
 

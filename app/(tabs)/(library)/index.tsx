@@ -496,7 +496,7 @@ export default function LibraryScreen() {
         },
       }} />
       <Stack.Toolbar placement="right">
-        <Stack.Toolbar.Button icon="photo.on.rectangle" accessibilityLabel={t.scan.importPhotos} disabled={scanner.busy || toolkitBusyText !== null} onPress={() => void scanner.importFromLibrary()} />
+        <Stack.Toolbar.Button icon="photo.on.rectangle" accessibilityLabel={t.scan.importPhotos} disabled={scanner.busy || toolkitBusyText !== null} onPress={() => void scanner.importFromLibrary({ folderId: selectedFolderId })} />
         <Stack.Toolbar.Menu icon="ellipsis.circle" accessibilityLabel={t.library.options}>
           <Stack.Toolbar.MenuAction icon="doc.badge.plus" onPress={() => void handleImportFiles()}>{t.library.importFiles}</Stack.Toolbar.MenuAction>
           <Stack.Toolbar.MenuAction icon="checkmark.circle" onPress={() => { if (selectMode) exitSelectMode(); else setSelectMode(true); }}>
@@ -697,8 +697,8 @@ export default function LibraryScreen() {
             <Text style={[styles.emptySubtitle, typography.body, { color: colors.textSecondary, marginTop: spacing.xs, marginHorizontal: spacing.xl }]}>
               {t.library.emptySubtitle}
             </Text>
-            {!isSearching && <Button icon="camera" title={t.library.startScan} onPress={() => scanner.scan()} disabled={scanner.busy} style={{ marginTop: spacing.xl }} />}
-            {!isSearching && <Button variant="plain" size="medium" icon="photo.on.rectangle" title={t.scan.importPhotos} onPress={() => scanner.importFromLibrary()} disabled={scanner.busy} style={{ marginTop: spacing.md }} />}
+            {!isSearching && <Button icon="camera" title={t.library.startScan} onPress={() => scanner.scan({ folderId: selectedFolderId })} disabled={scanner.busy} style={{ marginTop: spacing.xl }} />}
+            {!isSearching && <Button variant="plain" size="medium" icon="photo.on.rectangle" title={t.scan.importPhotos} onPress={() => scanner.importFromLibrary({ folderId: selectedFolderId })} disabled={scanner.busy} style={{ marginTop: spacing.md }} />}
             {!isSearching && <Button variant="plain" size="medium" icon="doc.badge.plus" title={t.library.importFiles} onPress={() => void handleImportFiles()} disabled={scanner.busy || toolkitBusyText !== null} style={{ marginTop: spacing.xs }} />}
           </View>
         )}
