@@ -19,6 +19,7 @@ import {
   uint8ToBase64,
   utf8Encode,
 } from '../src/docx';
+import { reconstructPageElements } from '../src/docx/docxBuilder';
 import { buildPdf } from '../src/imaging/pdf';
 import { A4_PT } from '../src/imaging/pageFormat';
 import type { OcrLine } from '../src/ocr/types';
@@ -312,5 +313,97 @@ endbfrange
     expect(() => {
       safeDecodePDFRawStream(rawStream, 50);
     }).toThrow(/exceeds limit of 50 bytes/);
+  });
+});
+
+describe('DOCX table reconstruction for German invoices (Seed #13)', () => {
+  const makeCell = (text: string, x: number, y: number, w: number, h = 0.02): OcrLine => ({
+    text,
+    confidence: 0.98,
+    box: { x, y, w, h },
+    words: [{ text, box: { x, y, w, h } }],
+  });
+
+  it('reconstructs consecutive multi-column aligned OCR rows into OpenXML <w:tbl> while keeping prose paragraphs', () => {
+    const invoiceLines: OcrLine[] = [
+      // Heading
+      makeCell('Rechnung Nr. 2026-108', 0.08, 0.08, 0.45, 0.04),
+      // Table header (4 columns)
+      makeCell('Pos.', 0.08, 0.18, 0.05),
+      makeCell('Beschreibung', 0.16, 0.18, 0.22),
+      makeCell('Menge', 0.56, 0.18, 0.09),
+      makeCell('Betrag', 0.78, 0.18, 0.10),
+      // Row 1 (right-aligned amount at x+w = 0.88)
+      makeCell('1', 0.08, 0.22, 0.02),
+      makeCell('Beratung & Konzeption', 0.16, 0.22, 0.30),
+      makeCell('8 Std.', 0.56, 0.22, 0.08),
+      makeCell('1.200,00 €', 0.74, 0.22, 0.14),
+      // Row 2
+      makeCell('2', 0.08, 0.26, 0.02),
+      makeCell('Hosting & Wartung', 0.16, 0.26, 0.26),
+      makeCell('1 Stk.', 0.56, 0.26, 0.08),
+      makeCell('240,00 €', 0.77, 0.26, 0.11),
+      // Summary row (2 columns aligned to Beschreibung + Betrag)
+      makeCell('Gesamtbetrag (netto)', 0.16, 0.30, 0.28),
+      makeCell('1.440,00 €', 0.74, 0.30, 0.14),
+      // Trailing prose paragraph
+      makeCell('Bitte überweisen Sie den Betrag innerhalb von 14 Tagen.', 0.08, 0.40, 0.72),
+    ];
+
+    const elements = reconstructPageElements({ pageNumber: 1, lines: invoiceLines });
+    expect(elements).toHaveLength(3);
+    expect(elements[0]).toEqual({
+      kind: 'paragraph',
+      block: { style: 'Heading1', text: 'Rechnung Nr. 2026-108' },
+    });
+    expect(elements[1].kind).toBe('table');
+    if (elements[1].kind === 'table') {
+      expect(elements[1].table.rows).toEqual([
+        ['Pos.', 'Beschreibung', 'Menge', 'Betrag'],
+        ['1', 'Beratung & Konzeption', '8 Std.', '1.200,00 €'],
+        ['2', 'Hosting & Wartung', '1 Stk.', '240,00 €'],
+        ['', 'Gesamtbetrag (netto)', '', '1.440,00 €'],
+      ]);
+      const sumWidths = elements[1].table.columnWidthsTwips.reduce((a, b) => a + b, 0);
+      expect(sumWidths).toBe(9026);
+    }
+    expect(elements[2]).toEqual({
+      kind: 'paragraph',
+      block: {
+        style: 'Normal',
+        text: 'Bitte überweisen Sie den Betrag innerhalb von 14 Tagen.',
+      },
+    });
+
+    const docxBytes = buildDocx({
+      title: 'Rechnung 2026-108',
+      pages: [{ pageNumber: 1, lines: invoiceLines }],
+    });
+    const docXml = readZipEntries(docxBytes).get('word/document.xml')!;
+    expect(docXml).toContain('<w:tbl>');
+    expect(docXml).toContain('<w:tblGrid>');
+    expect(docXml).toContain('<w:tblBorders>');
+    expect(docXml).toContain('<w:tblCellMar>');
+    expect(docXml).toContain('<w:tr>');
+    expect(docXml).toContain('<w:tc>');
+    expect(docXml).toContain('Beratung &amp; Konzeption');
+    expect(docXml).toContain('1.440,00 €');
+    expect(docXml).toContain('Bitte überweisen Sie den Betrag innerhalb von 14 Tagen.');
+  });
+
+  it('does not create a false-positive table for non-aligned or single-column rows', () => {
+    const proseLines: OcrLine[] = [
+      makeCell('Sehr geehrte Damen und Herren,', 0.1, 0.1, 0.45),
+      makeCell('vielen Dank für Ihre Anfrage vom 12.11.2026.', 0.1, 0.13, 0.55),
+      makeCell('Mit freundlichen Grüßen', 0.1, 0.2, 0.32),
+    ];
+
+    const elements = reconstructPageElements({ pageNumber: 1, lines: proseLines });
+    expect(elements.every((e) => e.kind === 'paragraph')).toBe(true);
+
+    const docXml = readZipEntries(
+      buildDocx({ title: 'Brief', pages: [{ pageNumber: 1, lines: proseLines }] })
+    ).get('word/document.xml')!;
+    expect(docXml).not.toContain('<w:tbl>');
   });
 });

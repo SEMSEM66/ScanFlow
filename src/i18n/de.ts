@@ -654,4 +654,10 @@ export const de = {
     manageSubscription: 'Abonnement verwalten',
     devMockToggle: 'Entwickler: Pro simulieren (Expo Go)',
   },
+  accessibility: {
+    scanSaved: 'Scan gespeichert',
+    documentRestored: 'Dokument wiederhergestellt',
+    documentsMerged: 'Dokumente zusammengefügt',
+    exportReady: 'Export bereit',
+  },
 };

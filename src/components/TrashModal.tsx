@@ -16,6 +16,7 @@ import { useTranslation } from '../i18n';
 import type { Document } from '../types';
 import { documentRepository } from '../services';
 import { daysRemainingInTrash } from '../utils/organization';
+import { useSafeAnnouncement } from '../utils/accessibility';
 
 interface TrashModalProps {
   visible: boolean;
@@ -26,6 +27,7 @@ interface TrashModalProps {
 export const TrashModal: React.FC<TrashModalProps> = ({ visible, onClose, onRestored }) => {
   const { colors, typography, spacing } = useTheme();
   const { t, formatString } = useTranslation();
+  const announce = useSafeAnnouncement();
 
   const [trashedDocs, setTrashedDocs] = useState<Document[]>([]);
   const [loading, setLoading] = useState(false);
@@ -72,6 +74,7 @@ export const TrashModal: React.FC<TrashModalProps> = ({ visible, onClose, onRest
     try {
       await documentRepository.restoreFromTrash(id);
       await reload();
+      announce(t.accessibility.documentRestored);
       onRestored?.();
     } catch (err) {
       console.error('[TrashModal] Restore failed:', err);

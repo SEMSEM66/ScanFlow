@@ -656,4 +656,10 @@ export const en: typeof de = {
     manageSubscription: 'Manage Subscription',
     devMockToggle: 'Developer: Simulate Pro (Expo Go)',
   },
+  accessibility: {
+    scanSaved: 'Scan saved',
+    documentRestored: 'Document restored',
+    documentsMerged: 'Documents merged',
+    exportReady: 'Export ready',
+  },
 };

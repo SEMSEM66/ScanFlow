@@ -16,6 +16,7 @@ import { Stack, useRouter, useFocusEffect } from 'expo-router';
 import { capsule, corner, hairline, radius, useTheme } from '../../../src/theme';
 import { useTranslation } from '../../../src/i18n';
 import { getLibraryEmptyState } from '../../../src/utils/libraryEmptyState';
+import { useSafeAnnouncement } from '../../../src/utils/accessibility';
 import {
   folderRepository,
   documentRepository,
@@ -44,6 +45,7 @@ export default function LibraryScreen() {
   const { t, formatString } = useTranslation();
   const router = useRouter();
   const scanner = useScanner();
+  const announce = useSafeAnnouncement();
   const insets = useSafeAreaInsets();
 
   // Data State
@@ -374,6 +376,7 @@ export default function LibraryScreen() {
               exitSelectMode();
               await documentRepository.mergeDocuments(ids, mergedTitle, selectedFolderId);
               await loadData();
+              announce(t.accessibility.documentsMerged);
             } catch {
               Alert.alert(t.common.error, t.library.mergeFailed);
             }
@@ -415,6 +418,7 @@ export default function LibraryScreen() {
         },
       });
       await exportService.shareDocument(zipUri, 'zip', t.export.shareTitle);
+      announce(t.accessibility.exportReady);
       exitSelectMode();
     } catch {
       Alert.alert(t.common.error, t.library.batchExportFailed);

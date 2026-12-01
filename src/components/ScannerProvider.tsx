@@ -9,6 +9,7 @@ import { documentScanner } from '../services/DocumentScannerService';
 import { ocrService } from '../services/OcrService';
 import { saveScan, type SavedScan, type ScanTarget } from '../services/ScanImportService';
 import { storageService } from '../services/StorageService';
+import { useSafeAnnouncement } from '../utils/accessibility';
 import type { LanguageMode } from '../types';
 
 /**
@@ -67,6 +68,7 @@ const STUCK_SCAN_MS = 1500;
 export const ScannerProvider: React.FC<{ children: React.ReactNode }> = ({ children }) => {
   const { colors, typography } = useTheme();
   const { t, language, formatString } = useTranslation();
+  const announce = useSafeAnnouncement();
   // true while a flow is starting (settings / permission) or importing; not while the scanner is shown
   const busyRef = useRef(false);
   const [busy, setBusy] = useState(false);
@@ -97,6 +99,7 @@ export const ScannerProvider: React.FC<{ children: React.ReactNode }> = ({ child
           onProgress: (current, total) => setProgress(formatString(t.scan.processing, { current, total })),
         });
         ocrService.kick(); // recognize the text of the new pages in the background
+        announce(t.accessibility.scanSaved);
         if (saved.created) router.push({ pathname: '/document/[id]', params: { id: saved.documentId } });
         return { status: 'saved', scan: saved };
       } catch (err) {
@@ -109,7 +112,7 @@ export const ScannerProvider: React.FC<{ children: React.ReactNode }> = ({ child
         setProgress(null);
       }
     },
-    [t, language, formatString]
+    [t, language, formatString, announce]
   );
 
   const scan = useCallback(

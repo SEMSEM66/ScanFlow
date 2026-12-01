@@ -4,6 +4,7 @@ import { Icon, type IconName } from './ui/Icon';
 import { capsule, useTheme } from '../theme';
 import { useTranslation } from '../i18n';
 import { haptics } from '../utils/haptics';
+import { isReduceMotionEnabled, motionConfig } from '../utils/motion';
 
 type IoniconName = IconName;
 
@@ -69,14 +70,26 @@ export const PinPad: React.FC<PinPadProps> = ({
   const { colors, typography } = useTheme();
   const { t } = useTranslation();
   const [shake] = useState(() => new Animated.Value(0));
+  const [errorFlash, setErrorFlash] = useState(false);
 
   useEffect(() => {
     if (shakeKey === 0) return;
     void haptics.error();
+    const reduced = isReduceMotionEnabled();
+    if (reduced) {
+      shake.setValue(0);
+      const startTimer = setTimeout(() => setErrorFlash(true), 0);
+      const clearTimer = setTimeout(() => setErrorFlash(false), 500);
+      return () => {
+        clearTimeout(startTimer);
+        clearTimeout(clearTimer);
+      };
+    }
+    const { shakeStepDuration } = motionConfig(false);
     shake.setValue(0);
     Animated.sequence(
       [12, -12, 9, -9, 5, -5, 0].map((toValue) =>
-        Animated.timing(shake, { toValue, duration: 45, useNativeDriver: true })
+        Animated.timing(shake, { toValue, duration: shakeStepDuration, useNativeDriver: true })
       )
     ).start();
   }, [shakeKey, shake]);
@@ -98,8 +111,8 @@ export const PinPad: React.FC<PinPadProps> = ({
               style={[
                 styles.dot,
                 {
-                  backgroundColor: filled ? colors.primary : 'transparent',
-                  borderColor: filled ? colors.primary : colors.border,
+                  backgroundColor: errorFlash ? colors.dangerSubdued : filled ? colors.primary : 'transparent',
+                  borderColor: errorFlash ? colors.danger : filled ? colors.primary : colors.border,
                 },
               ]}
             />
