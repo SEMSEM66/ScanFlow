@@ -10,7 +10,7 @@ import {
 } from 'react-native';
 import { Icon } from './ui/Icon';
 import { SegmentedControl } from './ui/NativeSegmentedControl';
-import { corner, hairline, radius, useTheme } from '../theme';
+import { capsule, corner, hairline, radius, useTheme } from '../theme';
 import { useTranslation } from '../i18n';
 import { ExportDpi, ExportFormat, ExportQuality } from '../types';
 import { sanitizeFileName, validatePdfPassword } from '../db/documentOperations';
@@ -21,7 +21,7 @@ import { ocrService } from '../services/OcrService';
 import { reviewService } from '../services/ReviewService';
 import { EXPORT_DPI_PRESETS } from '../imaging/pageFormat';
 import { parsePageRange, type MailSizePreset } from '../imaging/pdf';
-import { Button } from './ui';
+import { Button, Chip } from './ui';
 
 const FORMAT_OPTIONS: ExportFormat[] = ['pdf', 'docx', 'jpg'];
 const MAIL_PRESET_OPTIONS: MailSizePreset[] = ['none', '2mb', '5mb', '10mb'];
@@ -272,17 +272,31 @@ export const ExportModal: React.FC<ExportModalProps> = ({
           >
             {t.export.mailPreset}
           </Text>
-          <SegmentedControl
-            values={[t.export.noLimit, t.export.limit2Mb, t.export.limit5Mb, t.export.limit10Mb]}
-            selectedIndex={MAIL_PRESET_OPTIONS.indexOf(mailPreset)}
-            appearance={isDark ? 'dark' : 'light'}
-            enabled={!isGenerating}
-            style={styles.segment}
-            onChange={(event) => {
-              const preset = MAIL_PRESET_OPTIONS[event.nativeEvent.selectedSegmentIndex];
-              if (preset) setMailPreset(preset);
-            }}
-          />
+          <View style={styles.mailPresetChips} accessibilityRole="radiogroup">
+            {MAIL_PRESET_OPTIONS.map((preset) => {
+              const label =
+                preset === 'none'
+                  ? t.export.noLimit
+                  : preset === '2mb'
+                  ? t.export.limit2Mb
+                  : preset === '5mb'
+                  ? t.export.limit5Mb
+                  : t.export.limit10Mb;
+              const selected = mailPreset === preset;
+              return (
+                <Chip
+                  key={preset}
+                  label={label}
+                  selected={selected}
+                  disabled={isGenerating}
+                  onPress={() => setMailPreset(preset)}
+                  accessibilityRole="radio"
+                  accessibilityState={{ selected, disabled: isGenerating }}
+                  style={styles.mailPresetChip}
+                />
+              );
+            })}
+          </View>
           {mailPreset !== 'none' && (
             <Text style={[typography.caption1, { color: colors.textSecondary, marginTop: 6 }]}>
               {t.export.mailPresetHint}
@@ -509,6 +523,15 @@ const styles = StyleSheet.create({
     fontWeight: '500',
   },
   segment: { minHeight: 44 },
+  mailPresetChips: {
+    flexDirection: 'row',
+    flexWrap: 'wrap',
+    gap: 8,
+  },
+  mailPresetChip: {
+    minHeight: 44,
+    ...capsule(44),
+  },
   textInputRow: {
     flexDirection: 'row',
     alignItems: 'center',
