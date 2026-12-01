@@ -4,13 +4,22 @@
  * only files inside the export directory are ever deleted.
  */
 import { beforeEach, describe, expect, it, jest } from '@jest/globals';
+import { base64ToUint8 } from '../src/docx';
 import { exportFolderOf, exportService } from '../src/services/ExportService';
 
 type AsyncFn = (...args: unknown[]) => Promise<unknown>;
 const mockIsAvailable = jest.fn<AsyncFn>();
 const mockShare = jest.fn<AsyncFn>();
 const mockDelete = jest.fn<AsyncFn>();
+const mockMakeDir = jest.fn<AsyncFn>();
+const mockWriteFile = jest.fn<AsyncFn>();
+const mockRenderForExport = jest.fn<AsyncFn>();
+const mockTextForDocument = jest.fn<AsyncFn>();
 const EXPORT_DIR = 'file:///var/mobile/Containers/Data/Application/ABC/Library/Caches/scanflow-export/';
+
+// 8x8 white JPEG
+const WHITE_JPEG =
+  '/9j/4AAQSkZJRgABAQAAAQABAAD/2wBDABALDA4MChAODQ4SERATGCgaGBYWGDEjJR0oOjM9PDkzODdASFxOQERXRTc4UG1RV19iZ2hnPk1xeXBkeFxlZ2P/wAALCAAIAAgBAREA/8QAFAABAAAAAAAAAAAAAAAAAAAAB//EABQQAQAAAAAAAAAAAAAAAAAAAAD/2gAIAQEAAD8AQH//2Q==';
 
 jest.mock('expo-print', () => ({ printToFileAsync: jest.fn() }));
 jest.mock('../modules/scanflow-ocr', () => ({ ScanFlowOcr: null }));
@@ -20,9 +29,20 @@ jest.mock('expo-sharing', () => ({
 }));
 jest.mock('expo-file-system/legacy', () => ({
   deleteAsync: (...args: unknown[]) => mockDelete(...args),
+  makeDirectoryAsync: (...args: unknown[]) => mockMakeDir(...args),
+  writeAsStringAsync: (...args: unknown[]) => mockWriteFile(...args),
   EncodingType: { Base64: 'base64' },
 }));
-jest.mock('../src/services/ImagePipelineService', () => ({ imagePipeline: {} }));
+jest.mock('../src/services/ImagePipelineService', () => ({
+  imagePipeline: {
+    renderForExport: (...args: unknown[]) => mockRenderForExport(...args),
+  },
+}));
+jest.mock('../src/services/OcrService', () => ({
+  ocrService: {
+    textForDocument: (...args: unknown[]) => mockTextForDocument(...args),
+  },
+}));
 jest.mock('../src/services/StorageService', () => ({
   storageService: { exportDir: 'file:///var/mobile/Containers/Data/Application/ABC/Library/Caches/scanflow-export/' },
 }));
@@ -31,6 +51,14 @@ beforeEach(() => {
   mockIsAvailable.mockReset().mockResolvedValue(true);
   mockShare.mockReset().mockResolvedValue(undefined);
   mockDelete.mockReset().mockResolvedValue(undefined);
+  mockMakeDir.mockReset().mockResolvedValue(undefined);
+  mockWriteFile.mockReset().mockResolvedValue(undefined);
+  mockRenderForExport.mockReset().mockResolvedValue({
+    base64: WHITE_JPEG,
+    widthPt: 595.28,
+    heightPt: 841.89,
+  });
+  mockTextForDocument.mockReset().mockResolvedValue(new Map());
   jest.spyOn(console, 'warn').mockImplementation(() => undefined);
 });
 
@@ -102,5 +130,73 @@ describe('shareDocument', () => {
     mockDelete.mockClear();
     await exportService.discardExport('file:///var/mobile/Containers/Data/Application/ABC/Documents/scanflow/doc-1/page-1.jpg');
     expect(mockDelete).not.toHaveBeenCalled();
+  });
+});
+
+describe('generateBatchZip with receipt CSV (PROD3-1)', () => {
+  it('reads OCR text via ocrService.textForDocument (redacted) and bundles Uebersicht.csv', async () => {
+    const page = {
+      id: 'p1',
+      documentId: 'doc-1',
+      pageNumber: 1,
+      originalUri: 'file:///orig.jpg',
+      previewUri: 'file:///prev.jpg',
+      filter: 'auto' as const,
+      rotation: 0 as const,
+      corners: null,
+      pageFormat: 'a4' as const,
+      adjustments: { brightness: 0, contrast: 1, sharpness: 0, denoise: false },
+      proxyUri: null,
+      renderKey: null,
+      legacyOriginalUri: null,
+      createdAt: 1,
+      updatedAt: 1,
+    };
+
+    // Simulate ocrService.textForDocument returning redacted text (IBAN redacted out!)
+    mockTextForDocument.mockResolvedValueOnce(
+      new Map([
+        [
+          'p1',
+          {
+            pageId: 'p1',
+            key: 'k1',
+            text: 'Rechnungsnummer: RE-42\nGesamtbetrag: 50,00 EUR',
+            lines: [],
+            updatedAt: 1,
+          },
+        ],
+      ])
+    );
+
+    const folderNames = new Map([['f1', 'Steuer 2026']]);
+    const zipUri = await exportService.generateBatchZip(
+      [
+        {
+          id: 'doc-1',
+          title: 'Beleg 1',
+          folderId: 'f1',
+          tags: ['Steuer'],
+          createdAt: new Date(2026, 2, 10).getTime(),
+          pages: [page],
+        },
+      ],
+      { dpi: 200, quality: 'medium' },
+      'Steuer-Paket',
+      { includeReceiptCsv: true, locale: 'de', folderNames }
+    );
+
+    expect(zipUri).toContain('Steuer-Paket.zip');
+    expect(mockTextForDocument).toHaveBeenCalledWith('doc-1', [page]);
+    expect(mockWriteFile).toHaveBeenCalledTimes(1);
+
+    const writtenB64 = mockWriteFile.mock.calls[0][1] as string;
+    const zipBytes = base64ToUint8(writtenB64);
+    const zipText = Buffer.from(zipBytes).toString('utf8');
+    expect(zipText).toContain('Uebersicht.csv');
+    expect(zipText).toContain('Beleg 1.pdf');
+    expect(zipText).toContain('Steuer 2026');
+    expect(zipText).toContain('RE-42');
+    expect(zipText).toContain('50,00');
   });
 });
