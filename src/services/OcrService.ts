@@ -2,7 +2,10 @@ import { AppState } from 'react-native';
 import * as FileSystem from 'expo-file-system/legacy';
 import * as SecureStore from 'expo-secure-store';
 import { ScanFlowOcr } from '../../modules/scanflow-ocr';
+import { getDatabase } from '../db/database';
+import { PAGE_STATES_SQL } from '../db/textSearch';
 import { base64ToUint8, extractPdfTextFromBytes, type DocxPageInput } from '../docx';
+import { normalizeRotation, parseCorners } from '../imaging/pageState';
 import { redactOcrLines } from '../ocr/redaction';
 import { OcrScheduler, type OcrCandidate, type OcrEvent } from '../ocr/scheduler';
 import { ocrKey, DEFAULT_OCR_LANGUAGES, normalizeOcrLanguages, pageText } from '../ocr/text';
@@ -51,6 +54,17 @@ type PageState = Pick<
   | 'annotations'
 >;
 
+interface PageStateRow {
+  id: string;
+  document_id: string;
+  page_number: number;
+  original_uri: string;
+  corners: string | null;
+  rotation: number;
+  doc_created_at: number;
+  ocr_key: string | null;
+}
+
 export const ocrKeyOf = (
   p: Pick<DocumentPage, 'originalUri' | 'corners' | 'rotation'>,
   languages?: readonly string[] | null
@@ -62,7 +76,7 @@ export class OcrService {
   private listeners = new Set<Listener>();
   private started = false;
   private readonly scheduler = new OcrScheduler({
-    listPending: () => pageTextRepository.pending(),
+    listPending: () => this.listPending(),
     process: (c) => this.processCandidate(c),
     canRun: async () => this.available && AppState.currentState === 'active' && (await this.isEnabled()),
     sleep: (ms) => new Promise((resolve) => setTimeout(resolve, ms)),
@@ -211,8 +225,38 @@ export class OcrService {
     });
   }
 
-  stats(): Promise<OcrStats> {
-    return pageTextRepository.stats();
+  private async pageStates(): Promise<(PageStateRow & { key: string })[]> {
+    const langs = await this.getLanguages();
+    const db = await getDatabase();
+    const rows = await db.getAllAsync<PageStateRow>(PAGE_STATES_SQL);
+    return rows.map((r) => ({
+      ...r,
+      key: ocrKey(
+        {
+          originalUri: r.original_uri,
+          corners: parseCorners(r.corners),
+          rotation: normalizeRotation(r.rotation),
+        },
+        langs
+      ),
+    }));
+  }
+
+  async listPending(): Promise<OcrCandidate[]> {
+    return (await this.pageStates())
+      .filter((r) => r.ocr_key !== r.key)
+      .map((r) => ({
+        pageId: r.id,
+        documentId: r.document_id,
+        key: r.key,
+        pageNumber: r.page_number,
+        documentCreatedAt: r.doc_created_at,
+      }));
+  }
+
+  async stats(): Promise<OcrStats> {
+    const all = await this.pageStates();
+    return { total: all.length, recognized: all.filter((r) => r.ocr_key === r.key).length };
   }
 
   /** Up-to-date stored text of the given pages of a document (by page id). */
