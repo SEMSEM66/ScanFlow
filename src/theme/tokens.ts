@@ -1,24 +1,29 @@
 export const lightColors = {
   background: '#FBF9F5', // warm ivory / off-white matching bearbeiten.png
   surface: '#FFFFFF',
-  surfaceSubdued: '#F2EFE9',
+  surfaceSubdued: '#FAF8F3', // calibrated for >= 4.5:1 text contrast with primary and danger
   surfaceVariant: '#EFECE6',
   card: '#FFFFFF',
   cardBorder: '#E8E5DF',
   
   textPrimary: '#111111',
   textSecondary: '#6C6C70',
-  textMuted: '#8E8E93',
+  textMuted: '#636366', // calibrated >= 5.5:1 on background (#FBF9F5: 5.69:1) and surface (5.99:1)
   textInverse: '#FFFFFF',
+  onPrimary: '#FFFFFF', // >= 4.5:1 on primary (#0066FF: 4.83:1)
   
   primary: '#0066FF', // Vibrant iOS Blue from design mocks
-  primarySubdued: '#EBF3FF',
+  primarySubdued: '#F4F8FF', // calibrated >= 4.5:1 with primary (4.54:1)
   primaryBorder: '#B8D5FF',
   
   success: '#34C759',
-  danger: '#FF3B30',
+  danger: '#D70015', // calibrated >= 5.1:1 on bg/surface, >= 4.7:1 on dangerSubdued
   dangerSubdued: '#FFEDEC',
+  dangerText: '#D70015',
   warning: '#FF9500',
+  
+  favorite: '#D97706', // warm amber for icons/badges (>= 3.0:1 on bg)
+  favoriteText: '#9A5B00', // calibrated >= 4.7:1 on surfaceSubdued, >= 5.1:1 on bg
   
   border: '#E8E5DF',
   borderLight: '#F3F0EA',
@@ -27,6 +32,8 @@ export const lightColors = {
   searchBackground: '#EAE8E3',
   tabBarBackground: '#FFFFFF',
   tabBarBorder: '#E8E5DF',
+
+  overlayScrim: 'rgba(0, 0, 0, 0.45)',
   
   // Camera specific overlays
   cameraOverlay: 'rgba(0, 0, 0, 0.65)',
@@ -48,17 +55,22 @@ export const darkColors: typeof lightColors = {
   
   textPrimary: '#F6F6F7',
   textSecondary: '#A0A2AA',
-  textMuted: '#6C6E79',
+  textMuted: '#9496A1', // calibrated >= 5.0:1 on surfaceSubdued (5.13:1) and bg (6.56:1)
   textInverse: '#111111',
+  onPrimary: '#FFFFFF', // calibrated >= 4.5:1 with dark primary (#1C70E8: 4.63:1)
   
-  primary: '#2B7FFF',
-  primarySubdued: '#142747',
+  primary: '#1C70E8', // calibrated for >= 4.5:1 with onPrimary (#FFFFFF) and >= 3.0:1 on dark surfaces
+  primarySubdued: '#0C1A30',
   primaryBorder: '#234C8C',
   
   success: '#30D158',
-  danger: '#FF453A',
+  danger: '#FF453A', // >= 5.0:1 on dark surface, >= 4.5:1 on dangerSubdued
   dangerSubdued: '#3B1A18',
+  dangerText: '#FF453A',
   warning: '#FF9F0A',
+  
+  favorite: '#FBBF24',
+  favoriteText: '#FBBF24', // >= 9.0:1 on dark surfaces
   
   border: '#2B2D35',
   borderLight: '#353742',
@@ -67,6 +79,8 @@ export const darkColors: typeof lightColors = {
   searchBackground: '#202229',
   tabBarBackground: '#16171C',
   tabBarBorder: '#2B2D35',
+
+  overlayScrim: 'rgba(0, 0, 0, 0.65)',
   
   cameraOverlay: 'rgba(0, 0, 0, 0.75)',
   cameraGuides: '#00D2FF',

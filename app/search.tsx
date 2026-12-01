@@ -1,4 +1,4 @@
-import React, { useCallback, useRef, useState } from 'react';
+import React, { useCallback, useEffect, useRef, useState } from 'react';
 import { ActivityIndicator, FlatList, StyleSheet, Text, TextInput, TouchableOpacity, View } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { Icon, type IconName } from '../src/components/ui/Icon';
@@ -36,16 +36,32 @@ export default function SearchScreen() {
 
   // Every keystroke starts a search – only the newest one may update the list
   const loadSeq = useRef(0);
+  const debounceTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const queryRef = useRef(query);
 
-  const search = useCallback(async () => {
+  useEffect(() => {
+    queryRef.current = query;
+  }, [query]);
+
+  useEffect(() => {
+    return () => {
+      if (debounceTimer.current) {
+        clearTimeout(debounceTimer.current);
+        debounceTimer.current = null;
+      }
+    };
+  }, []);
+
+  const search = useCallback(async (searchQuery?: string) => {
+    const textToSearch = (searchQuery !== undefined ? searchQuery : queryRef.current).trim();
     const seq = ++loadSeq.current;
-    if (trimmed.length === 0) return; // cleared: a running search is dropped
+    if (textToSearch.length === 0) return; // cleared: a running search is dropped
     try {
       const [documents, folders] = await Promise.all([
-        documentRepository.getAll({ searchQuery: trimmed, sortBy: 'date_desc' }),
+        documentRepository.getAll({ searchQuery: textToSearch, sortBy: 'date_desc' }),
         folderRepository.getAll(),
       ]);
-      const term = snippetTerm(trimmed);
+      const term = snippetTerm(textToSearch);
       let snippets = new Map<string, Snippet>();
       if (term.length > 0 && documents.length > 0) {
         try {
@@ -63,12 +79,14 @@ export default function SearchScreen() {
       console.error('[SearchScreen] Search failed:', err);
       if (seq === loadSeq.current) setResults({ documents: [], snippets: new Map(), folderNames: new Map() });
     }
-  }, [trimmed]);
+  }, []);
 
-  // Search on every change and when the tab is shown again (documents renamed, moved or deleted meanwhile)
+  // Re-run search when the tab is shown again (documents renamed, moved or deleted meanwhile) - 0ms immediate
   useFocusEffect(
     useCallback(() => {
-      search();
+      if (queryRef.current.trim().length > 0) {
+        void search();
+      }
     }, [search])
   );
 
@@ -77,14 +95,29 @@ export default function SearchScreen() {
     useCallback(() => {
       if (!isSearching) return undefined;
       return ocrService.subscribe((e) => {
-        if (e.type === 'page' && e.ok) search();
+        if (e.type === 'page' && e.ok) void search();
       });
     }, [isSearching, search])
   );
 
   const changeQuery = (text: string) => {
+    queryRef.current = text;
     setQuery(text);
-    if (text.trim().length === 0) setResults(null);
+    if (debounceTimer.current) {
+      clearTimeout(debounceTimer.current);
+      debounceTimer.current = null;
+    }
+    const cleanText = text.trim();
+    if (cleanText.length === 0) {
+      // Immediate 0ms clear — invalidate any in-flight search
+      ++loadSeq.current;
+      setResults(null);
+    } else {
+      // 150ms typing-only debounce
+      debounceTimer.current = setTimeout(() => {
+        void search(text);
+      }, 150);
+    }
   };
 
   const renderItem = ({ item }: { item: Document }) => {
@@ -93,10 +126,15 @@ export default function SearchScreen() {
     const date = new Date(item.createdAt).toLocaleDateString(language === 'de' ? 'de-DE' : 'en-US', { day: '2-digit', month: '2-digit', year: 'numeric' });
     const pageText = item.pageCount === 1 ? `1 ${t.common.page}` : `${item.pageCount} ${t.common.pages}`;
     const meta = folderName ? `${date} · ${pageText} · ${folderName}` : `${date} · ${pageText}`;
+    const pageNum = (snippet as { pageNumber?: number })?.pageNumber;
+    const targetRoute = pageNum
+      ? (`/document/${item.id}?initialPage=${pageNum}` as never)
+      : (`/document/${item.id}` as never);
+
     return (
       <TouchableOpacity
         activeOpacity={0.7}
-        onPress={() => router.push(`/document/${item.id}` as never)}
+        onPress={() => router.push(targetRoute)}
         style={[styles.row, { paddingHorizontal: spacing.base, borderBottomColor: colors.borderLight }]}
       >
         <Thumbnail uri={item.thumbnailUri} width={44} height={56} radius={radius.xs} style={styles.thumb}>
@@ -149,6 +187,8 @@ export default function SearchScreen() {
         data={results.documents}
         keyExtractor={(item) => item.id}
         renderItem={renderItem}
+        windowSize={7}
+        maxToRenderPerBatch={8}
         keyboardDismissMode="on-drag"
         keyboardShouldPersistTaps="handled"
         contentContainerStyle={{ paddingBottom: spacing.hero }}

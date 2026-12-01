@@ -16,16 +16,20 @@ interface DocumentCardProps {
   selectMode?: boolean;
   /** Whether this card is selected in multi-select mode. */
   selected?: boolean;
+  onToggleFavorite?: () => void;
+  onDelete?: () => void;
 }
 
-export const DocumentCard: React.FC<DocumentCardProps> = ({
+export const DocumentCard = React.memo(function DocumentCard({
   document,
   onPress,
   onMenuPress,
   snippet,
   selectMode = false,
   selected = false,
-}) => {
+  onToggleFavorite,
+  onDelete,
+}: DocumentCardProps) {
   const { colors, typography, spacing } = useTheme();
   const { t, language } = useTranslation();
   const { width: windowWidth } = useWindowDimensions();
@@ -42,12 +46,53 @@ export const DocumentCard: React.FC<DocumentCardProps> = ({
       ? `1 ${t.common.page}`
       : `${document.pageCount} ${t.common.pages}`;
 
+  const a11yLabel = selectMode
+    ? `${document.title}, ${pageText}, ${formattedDate}`
+    : `${document.title}, ${pageText}, ${formattedDate}${document.isFavorite ? `, ${t.favorites.title}` : ''}`;
+
   return (
     <TouchableOpacity
       activeOpacity={0.88}
       onPress={onPress}
       onLongPress={onMenuPress}
       style={[styles.cell, { maxWidth: cardMaxWidth }]}
+      accessibilityRole={selectMode ? 'checkbox' : 'button'}
+      accessibilityState={selectMode ? { checked: selected } : undefined}
+      accessibilityLabel={a11yLabel}
+      accessibilityActions={
+        selectMode
+          ? undefined
+          : [
+              { name: 'activate', label: t.common.edit },
+              { name: 'options', label: t.library.options },
+              { name: 'favorite', label: t.favorites.title },
+              { name: 'delete', label: t.common.delete },
+            ]
+      }
+      onAccessibilityAction={(event) => {
+        switch (event.nativeEvent.actionName) {
+          case 'activate':
+            onPress();
+            break;
+          case 'options':
+            onMenuPress();
+            break;
+          case 'favorite':
+            if (onToggleFavorite) {
+              onToggleFavorite();
+            } else {
+              onMenuPress();
+            }
+            break;
+          case 'delete':
+            if (onDelete) {
+              onDelete();
+            } else {
+              onMenuPress();
+            }
+            break;
+        }
+      }}
     >
       <Card
         elevated="card"
@@ -89,7 +134,7 @@ export const DocumentCard: React.FC<DocumentCardProps> = ({
               <Icon
                 name={selected ? 'checkmark' : 'circle'}
                 size={14}
-                color={selected ? '#FFFFFF' : colors.textMuted}
+                color={selected ? colors.onPrimary : colors.textMuted}
                 weight="bold"
               />
             </View>
@@ -114,7 +159,7 @@ export const DocumentCard: React.FC<DocumentCardProps> = ({
         <View style={[styles.infoContainer, { padding: spacing.md }]}>
           <View style={{ flexDirection: 'row', alignItems: 'center' }}>
             {document.isFavorite ? (
-              <Icon name="star.fill" size={13} color="#F5A623" style={{ marginRight: 5 }} />
+              <Icon name="star.fill" size={13} color={colors.favorite} style={{ marginRight: 5 }} />
             ) : null}
             <Text
               numberOfLines={1}
@@ -154,7 +199,7 @@ export const DocumentCard: React.FC<DocumentCardProps> = ({
       </Card>
     </TouchableOpacity>
   );
-};
+});
 
 const CARD_RADIUS = radius.lg;
 /** Inset of the menu button from the card edges. */

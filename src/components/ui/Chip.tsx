@@ -35,7 +35,7 @@ export const Chip: React.FC<ChipProps> = ({
 }) => {
   const { colors, typography } = useTheme();
   const background = selected ? (selectedFill ?? colors.primary) : (fill ?? colors.surfaceSubdued);
-  const foreground = selected ? (selectedTint ?? '#FFFFFF') : (tint ?? colors.textPrimary);
+  const foreground = selected ? (selectedTint ?? colors.onPrimary) : (tint ?? colors.textPrimary);
   return (
     <Pressable
       accessibilityRole="button"
@@ -62,10 +62,11 @@ export const Chip: React.FC<ChipProps> = ({
 
 const styles = StyleSheet.create({
   chip: {
-    height: CHIP_HEIGHT,
+    minHeight: CHIP_HEIGHT,
     flexDirection: 'row',
     alignItems: 'center',
     paddingHorizontal: 14,
+    paddingVertical: 4,
     gap: 6,
   },
   label: {

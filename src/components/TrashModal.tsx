@@ -31,28 +31,37 @@ export const TrashModal: React.FC<TrashModalProps> = ({ visible, onClose, onRest
   const [loading, setLoading] = useState(false);
   const [actionId, setActionId] = useState<string | null>(null);
 
-  const reload = useCallback(async () => {
-    setLoading(true);
+  const reload = useCallback(async (showSpinner = false) => {
+    if (showSpinner) setLoading(true);
     try {
       const list = await documentRepository.getTrashed();
       setTrashedDocs(list);
     } catch (err) {
       console.warn('[TrashModal] Could not load trashed documents:', err);
     } finally {
-      setLoading(false);
+      if (showSpinner) setLoading(false);
     }
   }, []);
 
   useEffect(() => {
     if (!visible) return;
     let cancelled = false;
-    documentRepository.getTrashed().then((list) => {
-      if (!cancelled) {
-        setTrashedDocs(list);
-      }
-    }).catch((err) => {
-      console.warn('[TrashModal] Could not load trashed documents:', err);
-    });
+    void Promise.resolve()
+      .then(() => {
+        if (!cancelled) setLoading(true);
+        return documentRepository.getTrashed();
+      })
+      .then((list) => {
+        if (!cancelled) {
+          setTrashedDocs(list);
+        }
+      })
+      .catch((err) => {
+        console.warn('[TrashModal] Could not load trashed documents:', err);
+      })
+      .finally(() => {
+        if (!cancelled) setLoading(false);
+      });
     return () => {
       cancelled = true;
     };
@@ -139,8 +148,8 @@ export const TrashModal: React.FC<TrashModalProps> = ({ visible, onClose, onRest
           </Text>
           <View style={[styles.headerBtn, { alignItems: 'flex-end' }]}>
             {trashedDocs.length > 0 ? (
-              <TouchableOpacity onPress={handleEmptyTrash}>
-                <Text style={[typography.body, { color: colors.danger }]}>{t.trash.emptyTrash}</Text>
+              <TouchableOpacity onPress={handleEmptyTrash} hitSlop={{ top: 8, bottom: 8, left: 8, right: 8 }}>
+                <Text style={[typography.body, { color: colors.dangerText }]}>{t.trash.emptyTrash}</Text>
               </TouchableOpacity>
             ) : null}
           </View>
@@ -200,10 +209,10 @@ export const TrashModal: React.FC<TrashModalProps> = ({ visible, onClose, onRest
                     </Text>
                     <View style={styles.subRow}>
                       <Text style={[typography.caption2, { color: colors.textSecondary }]}>
-                        {formatString(t.scan.pagesCount, { count: item.pageCount })}
+                        {formatString(item.pageCount === 1 ? t.scan.pagesCountOne : t.scan.pagesCount, { count: item.pageCount })}
                       </Text>
                       <View style={[styles.pillBadge, { backgroundColor: colors.surfaceSubdued }]}>
-                        <Text style={[typography.caption2, { color: colors.danger, fontWeight: '600' }]}>
+                        <Text style={[typography.caption2, { color: colors.dangerText, fontWeight: '600' }]}>
                           {daysNotice}
                         </Text>
                       </View>
@@ -214,6 +223,7 @@ export const TrashModal: React.FC<TrashModalProps> = ({ visible, onClose, onRest
                     <TouchableOpacity
                       disabled={isBusy}
                       onPress={() => void handleRestore(item.id)}
+                      hitSlop={{ top: 4, bottom: 4, left: 4, right: 4 }}
                       style={[styles.actionBtn, { backgroundColor: colors.primarySubdued }]}
                       accessibilityRole="button"
                       accessibilityLabel={t.trash.restore}
@@ -223,11 +233,12 @@ export const TrashModal: React.FC<TrashModalProps> = ({ visible, onClose, onRest
                     <TouchableOpacity
                       disabled={isBusy}
                       onPress={() => handlePermanentlyDelete(item)}
+                      hitSlop={{ top: 4, bottom: 4, left: 4, right: 4 }}
                       style={[styles.actionBtn, { backgroundColor: colors.surfaceSubdued }]}
                       accessibilityRole="button"
                       accessibilityLabel={t.trash.deletePermanently}
                     >
-                      <Icon name="trash" size={16} color={colors.danger} />
+                      <Icon name="trash" size={16} color={colors.dangerText} />
                     </TouchableOpacity>
                   </View>
                 </View>

@@ -56,7 +56,7 @@ export const Button: React.FC<ButtonProps> = ({
 }) => {
   const { colors, typography } = useTheme();
   const height = BUTTON_HEIGHT[size];
-  const accent = destructive ? colors.danger : colors.primary;
+  const accent = destructive ? colors.dangerText : colors.primary;
   const background =
     fill ??
     (variant === 'filled'
@@ -68,7 +68,7 @@ export const Button: React.FC<ButtonProps> = ({
         : variant === 'gray'
           ? colors.surfaceSubdued
           : 'transparent');
-  const foreground = tint ?? (variant === 'filled' ? '#FFFFFF' : variant === 'gray' && !destructive ? colors.textPrimary : accent);
+  const foreground = tint ?? (variant === 'filled' ? colors.onPrimary : variant === 'gray' && !destructive ? colors.textPrimary : accent);
   const label = size === 'small' ? [typography.footnote, styles.semibold] : typography.headline;
   const inactive = !!disabled || loading;
 

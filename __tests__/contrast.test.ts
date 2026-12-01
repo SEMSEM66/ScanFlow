@@ -56,18 +56,66 @@ describe('Theme Contrast & WCAG AA Compliance', () => {
       expect(onSurface).toBeGreaterThanOrEqual(4.5);
     });
 
+    it('textMuted meets calibrated contrast (≥ 5.5:1 on bg/surface, ≥ 4.5:1 on surfaceSubdued)', () => {
+      const onBg = getContrastRatio(lightColors.textMuted, lightColors.background);
+      const onSurface = getContrastRatio(lightColors.textMuted, lightColors.surface);
+      const onSubdued = getContrastRatio(lightColors.textMuted, lightColors.surfaceSubdued);
+
+      expect(onBg).toBeGreaterThanOrEqual(5.5);
+      expect(onSurface).toBeGreaterThanOrEqual(5.5);
+      expect(onSubdued).toBeGreaterThanOrEqual(4.5);
+    });
+
     it('primary accent button meets UI component contrast (≥ 3.0:1) on background', () => {
       const ratio = getContrastRatio(lightColors.primary, lightColors.background);
       expect(ratio).toBeGreaterThanOrEqual(3.0);
     });
 
-    it('white text on primary button meets WCAG AA text contrast (≥ 4.5:1)', () => {
-      const ratio = getContrastRatio(lightColors.textInverse, lightColors.primary);
-      expect(ratio).toBeGreaterThanOrEqual(4.5);
+    it('primary accent on primarySubdued and surfaceSubdued meets WCAG AA text contrast (≥ 4.5:1)', () => {
+      const onPrimarySubdued = getContrastRatio(lightColors.primary, lightColors.primarySubdued);
+      const onSurfaceSubdued = getContrastRatio(lightColors.primary, lightColors.surfaceSubdued);
+
+      expect(onPrimarySubdued).toBeGreaterThanOrEqual(4.5);
+      expect(onSurfaceSubdued).toBeGreaterThanOrEqual(4.5);
+    });
+
+    it('onPrimary text meets WCAG AA text contrast (≥ 4.5:1) on primary accent', () => {
+      const onPrimary = getContrastRatio(lightColors.onPrimary, lightColors.primary);
+      const textInverse = getContrastRatio(lightColors.textInverse, lightColors.primary);
+
+      expect(onPrimary).toBeGreaterThanOrEqual(4.5);
+      expect(textInverse).toBeGreaterThanOrEqual(4.5);
     });
 
     it('destructive/danger actions meet UI contrast (≥ 3.0:1) on background', () => {
       const ratio = getContrastRatio(lightColors.danger, lightColors.background);
+      expect(ratio).toBeGreaterThanOrEqual(3.0);
+    });
+
+    it('danger and dangerText meet WCAG AA text contrast (≥ 4.5:1) on surfaces and dangerSubdued', () => {
+      const onSurface = getContrastRatio(lightColors.danger, lightColors.surface);
+      const onSubdued = getContrastRatio(lightColors.danger, lightColors.surfaceSubdued);
+      const onDangerSubdued = getContrastRatio(lightColors.danger, lightColors.dangerSubdued);
+      const dangerTextOnSubdued = getContrastRatio(lightColors.dangerText, lightColors.surfaceSubdued);
+
+      expect(onSurface).toBeGreaterThanOrEqual(4.5);
+      expect(onSubdued).toBeGreaterThanOrEqual(4.5);
+      expect(onDangerSubdued).toBeGreaterThanOrEqual(4.5);
+      expect(dangerTextOnSubdued).toBeGreaterThanOrEqual(4.5);
+    });
+
+    it('favoriteText meets WCAG AA text contrast (≥ 4.5:1) on surfaces', () => {
+      const onBg = getContrastRatio(lightColors.favoriteText, lightColors.background);
+      const onSurface = getContrastRatio(lightColors.favoriteText, lightColors.surface);
+      const onSubdued = getContrastRatio(lightColors.favoriteText, lightColors.surfaceSubdued);
+
+      expect(onBg).toBeGreaterThanOrEqual(4.5);
+      expect(onSurface).toBeGreaterThanOrEqual(4.5);
+      expect(onSubdued).toBeGreaterThanOrEqual(4.5);
+    });
+
+    it('favorite UI token meets UI component contrast (≥ 3.0:1) on background', () => {
+      const ratio = getContrastRatio(lightColors.favorite, lightColors.background);
       expect(ratio).toBeGreaterThanOrEqual(3.0);
     });
   });
@@ -93,13 +141,53 @@ describe('Theme Contrast & WCAG AA Compliance', () => {
       expect(onSurface).toBeGreaterThanOrEqual(4.5);
     });
 
+    it('textMuted meets calibrated contrast (≥ 5.0:1) on dark background and surfaces', () => {
+      const onBg = getContrastRatio(darkColors.textMuted, darkColors.background);
+      const onSurface = getContrastRatio(darkColors.textMuted, darkColors.surface);
+      const onSubdued = getContrastRatio(darkColors.textMuted, darkColors.surfaceSubdued);
+
+      expect(onBg).toBeGreaterThanOrEqual(5.0);
+      expect(onSurface).toBeGreaterThanOrEqual(5.0);
+      expect(onSubdued).toBeGreaterThanOrEqual(5.0);
+    });
+
     it('primary accent button meets UI component contrast (≥ 3.0:1) on background', () => {
       const ratio = getContrastRatio(darkColors.primary, darkColors.background);
       expect(ratio).toBeGreaterThanOrEqual(3.0);
     });
 
+    it('onPrimary text meets WCAG AA text contrast (≥ 4.5:1) on dark primary accent', () => {
+      const onPrimary = getContrastRatio(darkColors.onPrimary, darkColors.primary);
+      expect(onPrimary).toBeGreaterThanOrEqual(4.5);
+    });
+
     it('destructive/danger actions meet UI contrast (≥ 3.0:1) on background', () => {
       const ratio = getContrastRatio(darkColors.danger, darkColors.background);
+      expect(ratio).toBeGreaterThanOrEqual(3.0);
+    });
+
+    it('danger and dangerText meet WCAG AA text contrast (≥ 4.5:1) on surface and dangerSubdued', () => {
+      const onSurface = getContrastRatio(darkColors.danger, darkColors.surface);
+      const onDangerSubdued = getContrastRatio(darkColors.danger, darkColors.dangerSubdued);
+      const textOnSurface = getContrastRatio(darkColors.dangerText, darkColors.surface);
+
+      expect(onSurface).toBeGreaterThanOrEqual(4.5);
+      expect(onDangerSubdued).toBeGreaterThanOrEqual(4.5);
+      expect(textOnSurface).toBeGreaterThanOrEqual(4.5);
+    });
+
+    it('favoriteText meets WCAG AA text contrast (≥ 4.5:1) on dark surfaces', () => {
+      const onBg = getContrastRatio(darkColors.favoriteText, darkColors.background);
+      const onSurface = getContrastRatio(darkColors.favoriteText, darkColors.surface);
+      const onSubdued = getContrastRatio(darkColors.favoriteText, darkColors.surfaceSubdued);
+
+      expect(onBg).toBeGreaterThanOrEqual(4.5);
+      expect(onSurface).toBeGreaterThanOrEqual(4.5);
+      expect(onSubdued).toBeGreaterThanOrEqual(4.5);
+    });
+
+    it('favorite UI token meets UI component contrast (≥ 3.0:1) on background', () => {
+      const ratio = getContrastRatio(darkColors.favorite, darkColors.background);
       expect(ratio).toBeGreaterThanOrEqual(3.0);
     });
   });

@@ -371,14 +371,17 @@ export default function ScanScreen() {
       >
         <SafeAreaView style={styles.reviewModalContainer}>
           <View style={styles.reviewHeader}>
-            <Text style={[typography.headline, { color: '#FFFFFF' }]}>
-              {capturedPages.length} {t.common.pages}
+            <Text style={[typography.headline, { color: colors.onPrimary }]}>
+              {capturedPages.length === 1 ? `1 ${t.common.page}` : `${capturedPages.length} ${t.common.pages}`}
             </Text>
             <TouchableOpacity
               onPress={() => setIsReviewOpen(false)}
               style={styles.reviewCloseButton}
+              hitSlop={{ top: 8, bottom: 8, left: 8, right: 8 }}
+              accessibilityRole="button"
+              accessibilityLabel={t.common.close}
             >
-              <Icon name="xmark" size={22} color="#FFFFFF" />
+              <Icon name="xmark" size={22} color={colors.onPrimary} />
             </TouchableOpacity>
           </View>
 
@@ -394,8 +397,11 @@ export default function ScanScreen() {
                 <TouchableOpacity
                   onPress={() => removePageFromReview(idx)}
                   style={styles.deletePageButton}
+                  hitSlop={{ top: 8, bottom: 8, left: 8, right: 8 }}
+                  accessibilityRole="button"
+                  accessibilityLabel={t.common.delete}
                 >
-                  <Icon name="trash" size={18} color="#FFFFFF" />
+                  <Icon name="trash" size={18} color={colors.onPrimary} />
                   <Text maxFontSizeMultiplier={1.3} numberOfLines={1} style={styles.deletePageText}>
                     {t.common.delete}
                   </Text>
@@ -408,7 +414,7 @@ export default function ScanScreen() {
             <Button
               variant="gray"
               fill="rgba(255,255,255,0.2)"
-              tint="#FFFFFF"
+              tint={colors.onPrimary}
               title={t.scan.continueScanning}
               onPress={() => setIsReviewOpen(false)}
               style={styles.reviewAction}

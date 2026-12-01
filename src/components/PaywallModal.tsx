@@ -42,8 +42,11 @@ export const PaywallModal: React.FC<PaywallModalProps> = ({ visible, onClose, on
   useEffect(() => {
     if (!visible) return;
     let alive = true;
-    monetizationService
-      .fetchProducts()
+    void Promise.resolve()
+      .then(() => {
+        if (alive) setLoading(true);
+        return monetizationService.fetchProducts();
+      })
       .then((list) => {
         if (alive) {
           setProducts(list);
@@ -243,7 +246,7 @@ export const PaywallModal: React.FC<PaywallModalProps> = ({ visible, onClose, on
                           </Text>
                           {p.badge && (
                             <View style={[styles.tierBadge, { backgroundColor: colors.primary }]}>
-                              <Text style={[typography.caption2, styles.tierBadgeText]}>{p.badge}</Text>
+                              <Text style={[typography.caption2, styles.tierBadgeText, { color: colors.onPrimary }]}>{p.badge}</Text>
                             </View>
                           )}
                         </View>
@@ -399,7 +402,6 @@ const styles = StyleSheet.create({
     marginLeft: 8,
   },
   tierBadgeText: {
-    color: '#FFFFFF',
     fontWeight: '700',
     fontSize: 10,
   },
@@ -409,7 +411,11 @@ const styles = StyleSheet.create({
   },
   restoreBtn: {
     marginTop: 14,
+    minHeight: 44,
+    justifyContent: 'center',
+    alignItems: 'center',
     paddingVertical: 8,
+    paddingHorizontal: 16,
   },
   legalNote: {
     textAlign: 'center',
