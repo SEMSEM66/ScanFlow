@@ -73,3 +73,40 @@ Grouped by feature. Per item:
   - Steps: iOS-Erscheinungsbild zwischen Hell und Dunkel wechseln, in `"Dokumente"`, `"Dokumentdetail"` und `"Einstellungen"` alle Texte, Favoriten-Chips und Lade-Overlays prüfen. Optional VoiceOver aktivieren und über eine Dokumentkarte wischen.
   - Expected: Keine blassen Grautexte, kein grell-weißes Lade-Overlay im Dunkelmodus, keine abgeschnittenen Buttons auf schmalen iPhones und klare VoiceOver-Aktionen auf Dokumentkarten.
   - Result: `UNVERIFIED (needs iPhone)`
+
+---
+
+## Queue (Round 2 — `swarm/integration @ e2bcf26`)
+
+### OCR-Sprachen & Smart-Tagging (`r2-ocr-langs`, `r2-settings-backup-ux`)
+- [ ] **11. OCR-Erkennungssprachen wählen & automatische Tags prüfen**
+  - Where: Sideloaded IPA (Apple Vision)
+  - Steps: `"Einstellungen"` -> `"Erkennungssprachen"` öffnen, z. B. eine weitere Sprache hinzufügen/entfernen (mindestens eine bleibt aktiv). Danach eine deutsche Rechnung oder einen Vertrag ohne eigene Tags scannen.
+  - Expected: Bestehende Seiten bleiben ohne Neu-Scan erhalten, solange Standard (`Deutsch` + `Englisch`) aktiv ist; bei neuer Sprache startet OCR erneut. Neue Dokumente ohne manuelle Tags erhalten automatisch passende Tags (z. B. `Rechnung`, `Vertrag`).
+  - Result: `UNVERIFIED (needs iPhone)`
+
+### Im-Dokument-Suche, Undo/Redo & Suchfilter (`r2-search-highlight`)
+- [ ] **12. Im Dokument suchen (gelbe Treffer) & Bearbeitungs-Rückgängig**
+  - Where: Sideloaded IPA (für OCR-Wortboxen) / Expo Go (für Undo/Redo)
+  - Steps: Ein mehrseitiges Dokument mit OCR-Text öffnen -> Lupen-Symbol (`"Im Dokument suchen"`) antippen -> Wort eingeben. Danach Filter oder Drehung ändern und `"Rückgängig"` / `"Wiederholen"` antippen.
+  - Expected: Gefundene Wörter werden exakt gelb auf der Seite markiert (bei neuer Drehung/Zuschneiden sofort ausgeblendet, bis OCR aktuell ist). `"Rückgängig"` / `"Wiederholen"` stellt den vorherigen Filter/Drehung wieder her.
+  - Result: `UNVERIFIED (needs iPhone)`
+- [ ] **13. Suchfilter-Chips & Suchverlauf löschen**
+  - Where: Expo Go oder IPA
+  - Steps: `"Suchen"` öffnen -> Begriff suchen -> Suchfeld leeren -> `"Verlauf löschen"` tippen. Danach Filter-Chips (`"Favoriten"`, `"Nur mit Text"`, Ordner/Tags) kombinieren.
+  - Expected: Letzte Suchbegriffe erscheinen bei leerem Feld und verschwinden nach `"Verlauf löschen"` dauerhaft; Filter-Chips grenzen die Treffer sofort ein.
+  - Result: `UNVERIFIED (needs iPhone)`
+
+### Einstellungen, Speicherübersicht & Backup-Bestätigung (`r2-settings-backup-ux`)
+- [ ] **14. Speicherübersicht, "Letztes Backup" & Wiederherstellungs-Dialog**
+  - Where: Expo Go oder IPA
+  - Steps: `"Einstellungen"` öffnen -> Speicherübersicht (Originale vs. Vorschau/Cache vs. Papierkorb) und `"Letztes Backup"` prüfen -> `"Backup wiederherstellen"` tippen und eine `.zip`-Backup-Datei auswählen.
+  - Expected: Nach dem Schließen der Dateien-Auswahl erscheint sauber der Bestätigungs-Dialog `"Backup wiederherstellen?"` mit Dokument- und Seitenzahl, bevor Daten verändert werden.
+  - Result: `UNVERIFIED (needs iPhone)`
+
+### Barrierefreiheit, Bewegung reduzieren & Word-Tabellen (`r2-a11y-perf-qa`)
+- [ ] **15. VoiceOver-Ansagen, Bewegung reduzieren & Word-Tabellen**
+  - Where: Expo Go oder IPA (Word-Tabellen mit OCR im IPA)
+  - Steps: (a) iOS `"Bewegung reduzieren"` aktivieren und in ScanFlow einen falschen PIN eingeben. (b) VoiceOver aktivieren, Dokument scannen oder aus `"Zuletzt gelöscht"` wiederherstellen. (c) Eine Rechnung mit Positions-Tabelle als `.docx` exportieren und in Word/Pages öffnen.
+  - Expected: Bei `"Bewegung reduzieren"` wackelt das PIN-Feld nicht; VoiceOver sagt Status-Meldungen nur im entsperrten aktiven Zustand an (nie im Sperrbildschirm); die `.docx`-Datei enthält echte formatierte Tabellen (`Pos. | Beschreibung | Betrag`).
+  - Result: `UNVERIFIED (needs iPhone)`

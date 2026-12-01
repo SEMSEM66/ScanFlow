@@ -759,4 +759,20 @@ All native functions live in the single local Expo module `modules/scanflow-ocr`
 - **Backup Manifest v2 & Transactional Repository (`src/utils/backupManifest.ts`, `BackupService.ts`, `DocumentRepository.ts`):**
   - `BACKUP_MANIFEST_VERSION = 2` (v1 backward-compatible) preserves trashed documents and recomputes `ocrKey` on restore.
   - `DocumentRepository` uses a per-`documentId` async mutex for page mutations + `waitForPageWrites(pageId)`, runs `DELETE` inside `db.withTransactionAsync` before disk unlinks, and skips redundant `previewUri` copies in `clonePages`.
-- **Verification Baseline (`swarm/integration @ abd1af4`):** `tsc`, `lint`, `check:corners`, `check:network`, and `npm test` (`427 passed, 0 skipped across 45/45 suites`) all pass; on-device flows remain `UNVERIFIED (needs iPhone)`.
+- **Verification Baseline (`swarm/integration @ e2bcf26`):** `tsc`, `lint`, `check:corners`, `check:network`, and `npm test` (`481 passed, 0 skipped across 51/51 suites`) all pass; on-device flows remain `UNVERIFIED (needs iPhone)`.
+
+---
+
+## 19. Round 2 Capabilities & Modularization (v2.1.0, `swarm/integration @ e2bcf26`)
+
+- **Configurable OCR Languages & Content Hints (`src/ocr/text.ts`, `OcrService.ts`, `src/imaging/blankAndOrientation.ts`):**
+  - `ocrKey(page, languages?)` keeps the v1 hash bit-identical when `languages` is omitted or canonically equals `['de-DE', 'en-US']`; non-default selections append sorted language IDs so `OcrService.listPending()` and `stats()` invalidate and re-queue pages cleanly.
+  - `OcrService` persists languages in Keychain (`scanflow_ocr_languages`, `CONFIG_OPTS`) and queries `ScanFlowOcr.supportedLanguagesAsync()` with safe Expo Go fallback.
+  - `blankAndOrientation.ts` (`analyzePageContent`) detects likely blank or sideways pages non-destructively (G3); `suggestTagsFromOcr()` in `src/utils/organization.ts` adds deterministic DACH tags only when `document.tags.length === 0`.
+- **In-Document OCR Highlighting, UndoStack & Search Filters (`src/ocr/highlight.ts`, `src/utils/recentSearches.ts`):**
+  - `findMatchingWordBoxes()` uses `normalizeForSearch()` to render redaction-scrubbed, `ocrKey`-guarded yellow word highlights in `app/document/[id].tsx`, alongside `UndoStack` for per-page edits.
+  - `recentSearches.ts` stores up to 8 recent queries (`<= 1024` UTF-8 bytes) in Keychain (`AFTER_FIRST_UNLOCK_THIS_DEVICE_ONLY`) with zero logging (G1).
+- **Modular Settings & Storage Breakdown (`src/components/settings/*`, `src/utils/storageBreakdown.ts`):**
+  - `app/(tabs)/(settings)/index.tsx` decomposed from `1,237` to `481` lines across `SettingsSectionSecurity`, `SettingsSectionBackup`, `SettingsSectionOcr`, and `SettingsSectionSmartNaming`, preserving all Round 1 `authenticateOwner` gates and adding `"Letztes Backup"` + 300 ms Restore Confirmation Alert.
+- **Lock-Guarded VoiceOver, Shared Reduce-Motion & Word Tables (`src/utils/accessibility.ts`, `motion.ts`, `docxBuilder.ts`):**
+  - `announceForAccessibilitySafe()` suppresses VoiceOver announcements whenever `isLocked === true` or `appState !== 'active'` (G1/G5). `motion.ts` shares a single `useSyncExternalStore` Reduce-Motion subscription across `haptics.ts` and `PinPad.tsx`. `docxBuilder.ts` emits `<w:tbl>` tables for aligned multi-column OCR rows.
