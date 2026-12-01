@@ -38,12 +38,19 @@ jest.mock('expo-document-picker', () => ({
 }));
 jest.mock('expo-secure-store', () => ({
   AFTER_FIRST_UNLOCK_THIS_DEVICE_ONLY: 'AFTER_FIRST_UNLOCK_THIS_DEVICE_ONLY',
+  WHEN_UNLOCKED_THIS_DEVICE_ONLY: 'WHEN_UNLOCKED_THIS_DEVICE_ONLY',
   getItemAsync: async (key: string) => require('./helpers/asyncSqlite').secureStore.get(key)?.value ?? null,
   setItemAsync: async (key: string, value: string, options?: unknown) => {
     require('./helpers/asyncSqlite').secureStore.set(key, { value, options });
   },
+  deleteItemAsync: async (key: string) => {
+    require('./helpers/asyncSqlite').secureStore.delete(key);
+  },
 }));
 jest.mock('expo-constants', () => ({ __esModule: true, default: { expoConfig: { version: '2.1.0' } } }));
+jest.mock('react-native', () => ({ AppState: { currentState: 'active', addEventListener: jest.fn() } }));
+jest.mock('../modules/scanflow-ocr', () => ({ ScanFlowOcr: null }));
+jest.mock('../src/services/ImagePipelineService', () => ({ imagePipeline: {} }));
 
 let db: AsyncTestDb;
 
@@ -391,5 +398,110 @@ describe('manifest parse sanity', () => {
     await makeDoc('RT', 1);
     const { manifest } = await backupService.createBackupZip();
     expect(parseBackupManifest(serializeBackupManifest(manifest)).documents[0].pages[0].originalPath).toMatch(/^originals\//);
+  });
+});
+
+describe('SEC2-3 & SEC2-1 backup resilience', () => {
+  it('preserves OCR text across backup/restore when configured languages are non-default (de-DE, fr-FR)', async () => {
+    const { ocrService } = require('../src/services/OcrService');
+    await ocrService.setLanguages(['de-DE', 'fr-FR']);
+
+    const doc = await makeDoc('Facture', 1);
+    const [page] = (await documentRepository.getById(doc.id))!.pages;
+    const customKey = ocrKey(page, ['de-DE', 'fr-FR']);
+    await pageTextRepository.save(page.id, {
+      key: customKey,
+      engine: 'apple-vision',
+      languages: ['de-DE', 'fr-FR'],
+      lines: LINES,
+    });
+
+    const { uri, manifest } = await backupToFile();
+    expect(manifest.documents[0].pages[0].ocrText).not.toBeNull();
+    expect(manifest.documents[0].pages[0].ocrText?.languages).toBe('de-DE,fr-FR');
+
+    wipeLibrary();
+    await backupService.restoreBackupZip(uri);
+
+    const restored = (await documentRepository.getById(doc.id))!;
+    const texts = await pageTextRepository.getForDocument(doc.id);
+    const restoredRec = texts.get(restored.pages[0].id);
+    expect(restoredRec).toBeDefined();
+    expect(restoredRec?.key).toBe(ocrKey(restored.pages[0], ['de-DE', 'fr-FR']));
+    expect(restoredRec?.languages).toEqual(['de-DE', 'fr-FR']);
+
+    // Reset to default languages so other tests stay isolated
+    await ocrService.setLanguages(['de-DE', 'en-US']);
+  });
+
+  it('falls back to DEFAULT_OCR_LANGUAGES when legacy manifest ocrText.languages is empty', async () => {
+    const doc = await makeDoc('LegacyLang', 1);
+    const [page] = (await documentRepository.getById(doc.id))!.pages;
+    await pageTextRepository.save(page.id, {
+      key: ocrKey(page),
+      engine: 'apple-vision',
+      languages: ['de-DE', 'en-US'],
+      lines: LINES,
+    });
+    const { uri, manifest } = await backupToFile();
+    // Mutate manifest in ZIP to have empty languages string
+    const entries = readZip(base64ToUint8(files.get(uri)!));
+    manifest.documents[0].pages[0].ocrText!.languages = '';
+    entries.set('manifest.json', utf8Encode(serializeBackupManifest(manifest)));
+    const mutatedZip = buildZip(Array.from(entries.entries()).map(([name, data]) => ({ name, data })));
+    files.set(uri, uint8ToBase64(mutatedZip));
+
+    wipeLibrary();
+    await backupService.restoreBackupZip(uri);
+
+    const restored = (await documentRepository.getById(doc.id))!;
+    const texts = await pageTextRepository.getForDocument(doc.id);
+    const rec = texts.get(restored.pages[0].id);
+    expect(rec?.key).toBe(ocrKey(restored.pages[0]));
+    expect(rec?.languages).toEqual(['de-DE', 'en-US']);
+  });
+
+  it('disambiguates duplicate pageNumber rows during backup and restores without Duplicate ZIP entry', async () => {
+    const doc = await makeDoc('DupPages', 2);
+    const pages = (await documentRepository.getById(doc.id))!.pages;
+    // Force duplicate page_number = 1 in SQLite
+    db.raw.exec(`UPDATE pages SET page_number = 1 WHERE id = '${pages[1].id}'`);
+
+    const { uri, manifest } = await backupToFile();
+    const paths = manifest.documents[0].pages.map((p) => p.originalPath);
+    expect(new Set(paths).size).toBe(2);
+
+    wipeLibrary();
+    const summary = await backupService.restoreBackupZip(uri);
+    expect(summary.pagesRestored).toBe(2);
+  });
+
+  it('scrubs redacted words from text and search_text on restore while preserving unredacted lines', async () => {
+    const doc = await makeDoc('RedactedDoc', 1);
+    const [page] = (await documentRepository.getById(doc.id))!.pages;
+    const redaction = [
+      { id: 'r1', type: 'redaction' as const, x: 0.09, y: 0.09, width: 0.32, height: 0.07, rotation: 0, opacity: 1, color: '#000000' },
+    ];
+    await documentRepository.updatePage(page.id, { annotations: redaction });
+    await pageTextRepository.save(page.id, {
+      key: ocrKey(page),
+      engine: 'apple-vision',
+      languages: ['de-DE', 'en-US'],
+      lines: LINES,
+      annotations: redaction,
+    });
+
+    const { uri } = await backupToFile();
+    wipeLibrary();
+    await backupService.restoreBackupZip(uri);
+
+    const restored = (await documentRepository.getById(doc.id))!;
+    const row = db.raw.all(
+      'SELECT text, search_text, lines FROM page_text WHERE page_id = ?',
+      [restored.pages[0].id]
+    )[0] as { text: string; search_text: string; lines: string };
+    expect(row.text).not.toContain('Stromrechnung');
+    expect(row.search_text).not.toContain('stromrechnung');
+    expect(row.lines).toContain('Stromrechnung');
   });
 });

@@ -16,7 +16,10 @@ import {
   documentSearchClauses,
   snippetTerm,
 } from '../src/db/textSearch';
-import { escapeLike, findSnippet, searchTextOf } from '../src/ocr/text';
+import { escapeLike, findSnippet, pageText, parseLines, searchTextOf, serializeLines } from '../src/ocr/text';
+import { redactOcrLines } from '../src/ocr/redaction';
+import type { PageAnnotation } from '../src/imaging/annotations';
+import type { OcrLine } from '../src/ocr/types';
 
 /* eslint-disable @typescript-eslint/no-require-imports */
 type Row = Record<string, unknown>;
@@ -201,5 +204,78 @@ describe('snippets skip trashed documents and purge stale text (SKEP-2)', () => 
     const left = db.all<{ page_id: string }>('SELECT page_id FROM page_text ORDER BY page_id').map((r) => r.page_id);
     expect(left).toEqual(['p1', 'p3', 'p5']);
     expect(search('Müller')).toEqual([]);
+  });
+});
+
+describe('SEC2-1 redaction scrubbing in SQLite search and snippets', () => {
+  const sampleLines: OcrLine[] = [
+    {
+      text: 'Konto DE89370400440532013000 aktiv',
+      confidence: 0.99,
+      box: { x: 0.1, y: 0.2, w: 0.7, h: 0.04 },
+      words: [
+        { text: 'Konto', box: { x: 0.1, y: 0.2, w: 0.12, h: 0.04 } },
+        { text: 'DE89370400440532013000', box: { x: 0.24, y: 0.2, w: 0.42, h: 0.04 } },
+        { text: 'aktiv', box: { x: 0.68, y: 0.2, w: 0.12, h: 0.04 } },
+      ],
+    },
+  ];
+
+  const ibanRedaction: PageAnnotation[] = [
+    {
+      id: 'red-1',
+      type: 'redaction',
+      x: 0.23,
+      y: 0.19,
+      width: 0.44,
+      height: 0.06,
+      rotation: 0,
+      opacity: 1,
+      color: '#000000',
+    },
+  ];
+
+  it('scrubs redacted IBAN from search and snippets while keeping unredacted lines, and restores on removal', () => {
+    addDoc('d-iban', 'Kontoauszug');
+    db.run(
+      `INSERT INTO pages (id, document_id, page_number, original_uri, preview_uri, annotations, created_at, updated_at)
+       VALUES (?, ?, ?, ?, ?, ?, 1, 1)`,
+      ['p-iban', 'd-iban', 1, 'file:///p-iban.jpg', 'file:///p-iban.jpg', JSON.stringify(ibanRedaction)]
+    );
+
+    // Simulate OCR finishing after redaction box was already drawn
+    const redactedText = pageText(redactOcrLines(sampleLines, ibanRedaction));
+    db.run(UPSERT_PAGE_TEXT_SQL, [
+      'p-iban',
+      'key-iban',
+      'apple-vision',
+      'de-DE,en-US',
+      redactedText,
+      searchTextOf(redactedText),
+      serializeLines(sampleLines),
+      1,
+    ]);
+
+    expect(search('DE89370400440532013000')).toEqual([]);
+    expect(search('Konto aktiv')).toEqual(['d-iban']);
+    const snippetRows = db.all<{ document_id: string; text: string }>(SNIPPET_SQL, ['%de89370400440532013000%']);
+    expect(snippetRows).toEqual([]);
+
+    // Stored lines remain unredacted (non-destructive G3)
+    const storedRow = db.all<{ lines: string; text: string }>('SELECT lines, text FROM page_text WHERE page_id = ?', ['p-iban'])[0];
+    expect(parseLines(storedRow.lines)[0].text).toContain('DE89370400440532013000');
+    expect(storedRow.text).not.toContain('DE89370400440532013000');
+
+    // Removing redaction restores searchability and snippets from stored lines
+    const restoredText = pageText(redactOcrLines(parseLines(storedRow.lines), []));
+    db.run('UPDATE page_text SET text = ?, search_text = ? WHERE page_id = ?', [
+      restoredText,
+      searchTextOf(restoredText),
+      'p-iban',
+    ]);
+    expect(search('DE89370400440532013000')).toEqual(['d-iban']);
+    const restoredSnippets = db.all<{ document_id: string; text: string }>(SNIPPET_SQL, ['%de89370400440532013000%']);
+    expect(restoredSnippets).toHaveLength(1);
+    expect(restoredSnippets[0].text).toContain('DE89370400440532013000');
   });
 });

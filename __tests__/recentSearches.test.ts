@@ -17,10 +17,16 @@ const mockStore = new Map<string, Entry>();
 const mockState = { failReads: false, failWrites: false };
 
 jest.mock('expo-secure-store', () => ({
+  WHEN_UNLOCKED_THIS_DEVICE_ONLY: 'whenUnlockedThisDeviceOnly',
   AFTER_FIRST_UNLOCK_THIS_DEVICE_ONLY: 'afterFirstUnlockThisDeviceOnly',
-  getItemAsync: async (key: string) => {
+  getItemAsync: async (key: string, options?: Entry['options']) => {
     if (mockState.failReads) throw new Error('Keychain read failed');
-    return mockStore.get(key)?.value ?? null;
+    const entry = mockStore.get(key);
+    if (!entry) return null;
+    if (options?.keychainAccessible && entry.options?.keychainAccessible && entry.options.keychainAccessible !== options.keychainAccessible) {
+      return null;
+    }
+    return entry.value;
   },
   setItemAsync: async (key: string, value: string, options?: Entry['options']) => {
     if (mockState.failWrites) throw new Error('Keychain write failed');
@@ -30,6 +36,21 @@ jest.mock('expo-secure-store', () => ({
     mockStore.delete(key);
   },
 }));
+
+const mockDeleteAllPageText = jest.fn(async () => undefined);
+jest.mock('../src/services/PageTextRepository', () => ({
+  pageTextRepository: {
+    deleteAll: () => mockDeleteAllPageText(),
+  },
+}));
+jest.mock('../src/db/database', () => ({ getDatabase: jest.fn() }));
+jest.mock('../src/services/DocumentRepository', () => ({ documentRepository: {} }));
+jest.mock('../src/services/ImagePipelineService', () => ({ imagePipeline: {} }));
+jest.mock('../src/services/SmartNamingService', () => ({ smartNamingService: {} }));
+jest.mock('../src/services/StorageService', () => ({ storageService: {} }));
+jest.mock('../modules/scanflow-ocr', () => ({ ScanFlowOcr: null }));
+jest.mock('react-native', () => ({ AppState: { currentState: 'active', addEventListener: jest.fn() } }));
+jest.mock('expo-file-system/legacy', () => ({}));
 
 describe('recentSearches', () => {
   let logSpy: ReturnType<typeof jest.spyOn>;
@@ -98,17 +119,37 @@ describe('recentSearches', () => {
     expect(parseRecentSearches('["  ok ", 123, "", "OK"]')).toEqual(['ok']);
   });
 
-  it('stores in SecureStore with AFTER_FIRST_UNLOCK_THIS_DEVICE_ONLY and clears cleanly', async () => {
+  it('stores in SecureStore with WHEN_UNLOCKED_THIS_DEVICE_ONLY and falls back to legacy AFTER_FIRST_UNLOCK', async () => {
     expect(await loadRecentSearches()).toEqual([]);
 
     const afterAdd = await addRecentSearch('  Geheimakte 42  ');
     expect(afterAdd).toEqual(['Geheimakte 42']);
 
     const entry = mockStore.get(RECENT_SEARCHES_KEY);
-    expect(entry?.options?.keychainAccessible).toBe('afterFirstUnlockThisDeviceOnly');
+    expect(entry?.options?.keychainAccessible).toBe('whenUnlockedThisDeviceOnly');
     expect(await loadRecentSearches()).toEqual(['Geheimakte 42']);
 
+    // Simulate legacy key stored under AFTER_FIRST_UNLOCK_THIS_DEVICE_ONLY
+    mockStore.set(RECENT_SEARCHES_KEY, {
+      value: JSON.stringify(['Legacy Query']),
+      options: { keychainAccessible: 'afterFirstUnlockThisDeviceOnly' },
+    });
+    expect(await loadRecentSearches()).toEqual(['Legacy Query']);
+
     await clearRecentSearches();
+    expect(await loadRecentSearches()).toEqual([]);
+  });
+
+  it('OcrService.clearAll() clears both page text and recent searches', async () => {
+    await addRecentSearch('Vertraulich');
+    expect(await loadRecentSearches()).toEqual(['Vertraulich']);
+
+    /* eslint-disable @typescript-eslint/no-require-imports */
+    const { ocrService } = require('../src/services/OcrService');
+    mockDeleteAllPageText.mockClear();
+    await ocrService.clearAll();
+
+    expect(mockDeleteAllPageText).toHaveBeenCalledTimes(1);
     expect(await loadRecentSearches()).toEqual([]);
   });
 

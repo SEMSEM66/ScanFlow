@@ -406,4 +406,39 @@ describe('DOCX table reconstruction for German invoices (Seed #13)', () => {
     ).get('word/document.xml')!;
     expect(docXml).not.toContain('<w:tbl>');
   });
+
+  it('strips unpaired UTF-16 surrogates in paragraphs and table cells while preserving valid emoji pairs (SEC2-2)', () => {
+    const loneHigh = '\uD83D';
+    const loneLow = '\uDCC4';
+    const validEmoji = '📄';
+    expect(escapeXml(`A${loneHigh}B${loneLow}C ${validEmoji}`)).toBe(`ABC ${validEmoji}`);
+
+    const lines: OcrLine[] = [
+      makeCell(`Titel ${loneHigh} ${validEmoji}`, 0.08, 0.1, 0.5),
+      makeCell('ColA', 0.08, 0.2, 0.15),
+      makeCell('ColB', 0.45, 0.2, 0.15),
+      makeCell(`Cell${loneLow}1`, 0.08, 0.25, 0.15),
+      makeCell(`Cell${loneHigh}2 ${validEmoji}`, 0.45, 0.25, 0.2),
+    ];
+    const docxBytes = buildDocx({
+      title: `Doc ${loneHigh}`,
+      pages: [{ pageNumber: 1, lines }],
+    });
+    const docXml = readZipEntries(docxBytes).get('word/document.xml')!;
+    expect(docXml).toContain('<w:tbl>');
+    expect(docXml).toContain(validEmoji);
+    expect(docXml).toContain('Cell1');
+    expect(docXml).toContain(`Cell2 ${validEmoji}`);
+    for (let i = 0; i < docXml.length; i++) {
+      const code = docXml.charCodeAt(i);
+      if (code >= 0xd800 && code <= 0xdbff) {
+        const next = docXml.charCodeAt(i + 1);
+        expect(next).toBeGreaterThanOrEqual(0xdc00);
+        expect(next).toBeLessThanOrEqual(0xdfff);
+        i++;
+      } else if (code >= 0xdc00 && code <= 0xdfff) {
+        throw new Error(`Unpaired low surrogate at index ${i}`);
+      }
+    }
+  });
 });

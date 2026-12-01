@@ -7,7 +7,9 @@ import {
   SNIPPET_SQL,
   UPSERT_PAGE_TEXT_SQL,
 } from '../db/textSearch';
+import { parseAnnotations, type PageAnnotation } from '../imaging/annotations';
 import { normalizeRotation, parseCorners } from '../imaging/pageState';
+import { redactOcrLines } from '../ocr/redaction';
 import type { OcrCandidate } from '../ocr/scheduler';
 import { escapeLike, findSnippet, ocrKey, pageText, parseLines, searchTextOf, serializeLines, type Snippet } from '../ocr/text';
 import type { OcrLine, PageTextRecord } from '../ocr/types';
@@ -85,10 +87,28 @@ export class PageTextRepository {
     return new Map(rows.map((r) => [r.page_id, mapRow(r)]));
   }
 
-  /** Stores (replaces) the text of a page. */
-  async save(pageId: string, data: { key: string; engine: string; languages: string[]; lines: OcrLine[] }): Promise<void> {
+  /** Stores (replaces) the text of a page, scrubbing redacted words from `text` and `search_text`. */
+  async save(
+    pageId: string,
+    data: {
+      key: string;
+      engine: string;
+      languages: string[];
+      lines: OcrLine[];
+      annotations?: readonly PageAnnotation[];
+    }
+  ): Promise<void> {
     const db = await getDatabase();
-    const text = pageText(data.lines);
+    let annotations = data.annotations;
+    if (annotations === undefined) {
+      const pageRow = await db.getFirstAsync<{ annotations: string | null }>(
+        'SELECT annotations FROM pages WHERE id = ?',
+        [pageId]
+      );
+      annotations = pageRow ? parseAnnotations(pageRow.annotations) : [];
+    }
+    const redactedLines = redactOcrLines(data.lines, annotations);
+    const text = pageText(redactedLines);
     await db.runAsync(UPSERT_PAGE_TEXT_SQL, [
       pageId,
       data.key,
@@ -98,6 +118,24 @@ export class PageTextRepository {
       searchTextOf(text),
       serializeLines(data.lines),
       Date.now(),
+    ]);
+  }
+
+  /**
+   * Recomputes `text` and `search_text` from stored unredacted `lines` after
+   * a page's annotations change (adding or removing a redaction box).
+   */
+  async reapplyRedactions(pageId: string, annotations: readonly PageAnnotation[]): Promise<void> {
+    const db = await getDatabase();
+    const row = await db.getFirstAsync<{ lines: string }>('SELECT lines FROM page_text WHERE page_id = ?', [pageId]);
+    if (!row) return;
+    const lines = parseLines(row.lines);
+    const redactedLines = redactOcrLines(lines, annotations);
+    const text = pageText(redactedLines);
+    await db.runAsync('UPDATE page_text SET text = ?, search_text = ? WHERE page_id = ?', [
+      text,
+      searchTextOf(text),
+      pageId,
     ]);
   }
 
