@@ -40,10 +40,25 @@ Statuses: `open`, `assigned`, `in review`, `merged`, `deferred`, `dropped`.
 
 ---
 
-## 3. Deferred / Queued Proposals (with Technical Rationale)
+## 3. Round 3 Shipped Slices (`swarm/integration @ 4796a5e`)
+
+| ID | Score | Pri | Item | Source Proposals | Owner | Status | Notes |
+| :--- | :---: | :---: | :--- | :--- | :--- | :--- | :--- |
+| **R3-SEC-BACKUP-DOCX** | **12** | P0 | Reversible SQLite Redaction Scrubbing, `recentSearches` `WHEN_UNLOCKED`, Backup Non-Default OCR Langs, Lone Surrogates & `pdfTextExtractor` Split | `SEC2-1`, `SEC2-2` (pt1), `SEC2-3`, `IMG2-4` (pt1) | `@r3-sec-backup-docx` | `merged` | Shipped in `efa906f` -> `4796a5e`. |
+| **R3-SAFELOG-SWEEP** | **11** | P0 | 100% `safeWarn`/`safeError` Enforcement Across `src/` & `app/` + Static Regression Gate | `SEC2-2` | `@r3-safelog-sweep` | `merged` | Shipped in `02bf1ee` -> `4796a5e`. |
+| **R3-ANNOTATIONS-EXPORT** | **10** | P1 | `SignatureAnnotationModal` Modularization (`1134->463`L), Collision-Free IDs, Dynamic Aspect Ratio, 44pt Targets & Wrapping Mail Chips | `IMG2-4` (pt2), `SEC2-3` (IDs), `SEC2-4` (JS), `DES2-1..3` | `@r3-annotations-export` | `merged` | Shipped in `5947a3a` -> `4796a5e`. |
+| **R3-IMAGING-VIEWER** | **10** | P1 | Zero-Decode `blankAndOrientation` Banner, Cancellable 50-Page PDF Import, Viewer Scrim/`findBar` & Tools Icon Tiles | `IMG2-1`, `PROD2-2`, `PROD2-3`, `DES2-2..4` | `@r3-imaging-viewer` | `merged` | Shipped in `8b1c6d8` -> `4796a5e`. |
+| **R3-ONBOARDING-SETTINGS** | **10** | P1 | First-Run Onboarding, `"Neu in 2.1.0"`, `'undetermined'` Permission Primer, Custom Smart-Tag Rules & Settings/Search 44pt Polish | `PROD2-1`, `PROD2-4`, `DES2-1..2` | `@r3-onboarding-settings` | `merged` | Shipped in `c311ee4` -> `4796a5e`. |
+| **R2-REFLECT** | **-** | P1 | Round 2 Reflection Docs Sync & G10 Compliance | - | `@scribe` | `merged` | Shipped in `5b5579a` -> `1d3ff9e`. |
+
+---
+
+## 4. Deferred / Dropped Proposals (with Technical Rationale)
 
 | Proposal | Title | Rationale |
 | :--- | :--- | :--- |
-| **PERF-1** | SQLite FTS5 Full-Text Search Migration | **Deferred pending German compound-word trigram proof:** SQLite standard FTS5 `unicode61` tokenizer only matches full words/prefixes, breaking substring/infix matching (e.g. `"Stromrechnung"` for `"rechnung"`). Trigram tokenizer must be proven across Node `DatabaseSync` and iOS `expo-sqlite` first. |
+| **PERF-1 / IMG2-2** | SQLite FTS5 `trigram` Search Migration | **Deferred (D4):** Live Node v24 benchmark proved FTS5 `trigram` is 2.4x slower (`43.056 ms` vs `17.832 ms` `LIKE`) on common 5k-hit German infixes and returns 0 hits for 1–2 char queries. |
+| **IMG2-3** | Embedded Subset Unicode OFL Font in `pdfTextLayer.ts` | **Deferred (D5):** WinAnsi covers 100% of German/Western European text at 0 KB; embedding `@pdf-lib/fontkit` + `.ttf` bloats every PDF by ~110–140 KB against the `<= 2 MB` mail budget. |
+| **SEC2-4** (Swift) | Explicit AES Key Length in `ScanFlowOcrModule.swift` | **Deferred (D6 / G7):** Swift cannot be compiled locally on Windows; logged in `docs/NEEDS_USER.md` #3 as an optional isolated CI branch (`swarm/native-pdf-aes`). |
 | **DES-5** (Reanimated) | Reanimated Swipe Gestures & Shared Element Transitions | **Deferred pending headless test mock verification:** Safe Reduce-Motion core shipped in `R2-A11Y-PERF-QA`; full Reanimated gesture handlers deferred to avoid Jest flakiness. |
 | **PERF-4** (partial) | Fixed `getItemLayout` for Library Grid | **Dropped:** Document cards have variable dynamic heights (OCR snippets, tag chips, Dynamic Type). Retained `React.memo` and window tuning instead. |

@@ -776,3 +776,20 @@ All native functions live in the single local Expo module `modules/scanflow-ocr`
   - `app/(tabs)/(settings)/index.tsx` decomposed from `1,237` to `481` lines across `SettingsSectionSecurity`, `SettingsSectionBackup`, `SettingsSectionOcr`, and `SettingsSectionSmartNaming`, preserving all Round 1 `authenticateOwner` gates and adding `"Letztes Backup"` + 300 ms Restore Confirmation Alert.
 - **Lock-Guarded VoiceOver, Shared Reduce-Motion & Word Tables (`src/utils/accessibility.ts`, `motion.ts`, `docxBuilder.ts`):**
   - `announceForAccessibilitySafe()` suppresses VoiceOver announcements whenever `isLocked === true` or `appState !== 'active'` (G1/G5). `motion.ts` shares a single `useSyncExternalStore` Reduce-Motion subscription across `haptics.ts` and `PinPad.tsx`. `docxBuilder.ts` emits `<w:tbl>` tables for aligned multi-column OCR rows.
+
+---
+
+## 20. Round 3 Hardening, Onboarding & Modularization (v2.1.0, `swarm/integration @ 4796a5e`)
+
+- **Reversible SQLite Redaction & Safe Logging (`PageTextRepository.ts`, `safeLog.ts`):**
+  - `page_text.lines` remains intact in SQLite (G3), while `text` and `search_text` are recomputed via `redactOcrLines(lines, annotations)` on `PageTextRepository.save()`, `OcrService.saveIfCurrent()` (+ `SmartNamingService`), `DocumentRepository.updatePageLocked()`, and `BackupService.restoreArchive()` (`verified by tests` in `__tests__/textSearch.test.ts`).
+  - `recentSearches.ts` uses `WHEN_UNLOCKED_THIS_DEVICE_ONLY` and is cleared by `OcrService.clearAll()`.
+  - 100% of raw `console.warn`/`console.error` calls across `src/` and `app/` were replaced with `safeWarn`/`safeError`, enforced by a static comment-stripping regression test in `__tests__/networkGateAndLogs.test.ts`.
+- **Modularized Annotations & PDF Text Extractor (`src/utils/annotationEditor.ts`, `src/components/annotations/*`, `src/docx/pdf{Cmap,ContentParser,LayoutLines}.ts`):**
+  - `SignatureAnnotationModal.tsx` (`1,134 -> 463` lines) split into `annotationEditor.ts` + `AnnotationCanvas`, `AnnotationToolbar`, `SignaturePadPanel` with dynamic natural aspect ratio, `rgba(255,255,255,0.35)` unselected redaction border, `>= 44 pt` targets, and collision-free `createAnnotationId()`.
+  - `src/docx/pdfTextExtractor.ts` split behind its unchanged facade into `pdfCmap.ts`, `pdfContentParser.ts`, and `pdfLayoutLines.ts` (`verified by tests` in `__tests__/pdfCmap.test.ts`); `docxBuilder.escapeXml()` strips unpaired UTF-16 surrogates.
+- **Onboarding, Permission Primer & Cancellable PDF Import (`OnboardingModal.tsx`, `PermissionPrimerModal.tsx`, `PdfToolkitService.ts`):**
+  - `onboardingState.ts` tracks fresh-install vs v2.1.0 `"Neu in 2.1.0"` state; `PermissionPrimerModal` explains local camera/photo usage when status is `'undetermined'` (gated on `!isLocked && isReady` and `Modal.onDismiss`).
+  - `PdfToolkitService` threads `AbortSignal` through Phase 1 & Phase 2 (`saveScan`/`importPages`) with zero orphan temp files and `folderId` routing; `ImagePipelineService` wires `blankAndOrientation.ts` with 0 extra decodes for the 1-tap review banner in `app/document/[id].tsx`.
+  - `SmartNamingService` / `organization.ts` supports bounded custom keyword rules (max 20 rules, `<= 2,048` B, `>= 2` char keywords).
+- **Verification Baseline (`swarm/integration @ 4796a5e`):** `tsc`, `lint`, `check:corners` (150 files), `check:network` (152 files), and `npm test` (`518 passed, 0 skipped across 54/54 suites`) all pass; on-device flows remain `UNVERIFIED (needs iPhone)`.

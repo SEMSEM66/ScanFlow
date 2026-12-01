@@ -109,3 +109,14 @@ Measured on Node v24 `DatabaseSync` with real schema, indexes, realistic German 
   - Added 150 ms trailing typing-only debounce on search inputs (while keeping `useFocusEffect` reload and empty-query reset at 0 ms), eliminating redundant SQLite scans during typing (`UNVERIFIED (needs iPhone)` for frame-rate feel).
   - Wrapped `DocumentCard` in `React.memo` and tuned `FlatList` (`windowSize={7}`, `maxToRenderPerBatch={8}`) without fixed `getItemLayout` (dynamic card height preserved).
   - `DocumentRepository.clonePages` skips redundant `previewUri` copies on merge/duplicate/extract, cutting file copies by ~33% (`verified by tests` in `__tests__/documentRepository.test.ts`).
+
+---
+
+## 7. Round 2 & Round 3 Measured Benchmarks & Zero-Decode Wiring (`swarm/integration @ 4796a5e`)
+
+- **FTS5 `trigram` vs `LIKE` Benchmark (Node v24.19.0 `DatabaseSync`, 5,000 synthetic German documents, `#136`):**
+  - Rare 10-hit infix (`"rechnung"`): `FTS5 trigram` **0.101 ms** vs `LIKE` **0.851 ms** (8.4x faster); 0-hit: **0.033 ms** vs **2.219 ms**.
+  - Common 5,000-hit infix (`"rechnung"`): `FTS5 trigram` **43.056 ms** vs `LIKE` **17.832 ms** (**2.4x slower** due to trigram posting-list intersection across 5k rows).
+  - 1–2 char queries (`"AB"`, `"EU"`): `FTS5 trigram` returns **0 hits** (requires `< 3` char `LIKE` fallback). Result: `PERF-1` FTS5 deferred per `docs/DECISIONS.md` D4.
+- **Zero-Extra-Decode `blankAndOrientation` Wiring (`r3-imaging-viewer`, `ImagePipelineService.ts`):**
+  - `analyzePageContent()` reuses `detectOn`'s already-decoded 400 px RGBA buffer (when `detect: true`) or the 2-entry `decoded` LRU cache (when `detect: false`), adding `< 1.5 ms` per page with **0 extra `decodeFile` disk reads** (`verified by tests` in `__tests__/scanImport.test.ts`).

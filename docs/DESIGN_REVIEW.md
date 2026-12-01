@@ -34,3 +34,9 @@ The `/design` mockups are a baseline, not a ceiling (`docs/SWARM_CHARTER.md` sec
 - **Mode:** both
 - **Proposal:** Decomposed Settings into 4 semantic-token `SettingsSection*` components (`1,237 -> 481` lines) with `>= 44 pt` OCR language chips and storage breakdown; added compact Find bar + translucent yellow `OcrBox` highlights + `>= 44x44` Undo/Redo buttons in `document/[id].tsx`, and filter chips + clearable recent searches in `app/search.tsx`.
 - **Status:** done (`swarm/r2-settings-backup-ux @ 2bf8c88` & `swarm/r2-search-highlight @ f432993`, integrated in `e2bcf26`; on-device UI `UNVERIFIED (needs iPhone)`)
+
+### Round 3 UI Polish: Annotations, Export Chips, Viewer Scrim, Tools & Onboarding (`4796a5e`)
+- **Finding:** `SignatureAnnotationModal` stretched landscape/ID-card pages into `260x368`, hid black redaction boxes on dark scans, and had `< 44 pt` `colorDot`/`toolChip` targets; `ExportModal` 4-segment mail `SegmentedControl` clipped on 320–375 pt; `document/[id].tsx` `findBar` said `"Keine Treffer"` when OCR was pending/unavailable; `tools/index.tsx` lacked `36x36` tinted icon tiles; Backup buttons in `SettingsSectionBackup` crowded narrow widths.
+- **Mode:** both
+- **Proposal:** Split `SignatureAnnotationModal` (`1,134 -> 463` lines) with dynamic natural aspect ratio, `rgba(255,255,255,0.35)` unselected redaction hairline border, and `>= 44 pt` targets (`colorRow` `gap: 12`); converted `ExportModal` mail presets to wrapping `Chip`s; updated `document/[id].tsx` (`0.68` dark scrim, `#FFFFFF` spinner, honest Expo Go/pending `findBar`, centered `quickActionRow`, 1-tap blank/sideways banner); stacked Backup buttons and added `36x36` tinted icon tiles + `CARD_PADDING = 16` in `tools/index.tsx`.
+- **Status:** done (`swarm/r3-annotations-export`, `swarm/r3-imaging-viewer`, `swarm/r3-onboarding-settings`, integrated in `4796a5e`; on-device UI `UNVERIFIED (needs iPhone)`)
