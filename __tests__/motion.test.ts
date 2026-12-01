@@ -1,4 +1,12 @@
 import { describe, expect, it, jest, beforeEach } from '@jest/globals';
+
+jest.mock('react-native', () => ({
+  AccessibilityInfo: {
+    isReduceMotionEnabled: jest.fn(async () => false),
+    addEventListener: jest.fn(() => ({ remove: jest.fn() })),
+  },
+}));
+
 import { motionConfig } from '../src/utils/motion';
 
 describe('Unified Reduce-Motion utility (src/utils/motion.ts)', () => {

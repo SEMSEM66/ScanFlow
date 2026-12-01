@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react';
+import { useSyncExternalStore } from 'react';
 import { AccessibilityInfo } from 'react-native';
 
 export interface MotionConfig {
@@ -50,13 +50,20 @@ export function motionConfig(reduced: boolean): MotionConfig {
 }
 
 let reduceMotionState = false;
-const listeners = new Set<(reduced: boolean) => void>();
+const listeners = new Set<() => void>();
 
 function notifyListeners(enabled: boolean): void {
   reduceMotionState = enabled;
   for (const listener of listeners) {
-    listener(enabled);
+    listener();
   }
+}
+
+function subscribe(listener: () => void): () => void {
+  listeners.add(listener);
+  return () => {
+    listeners.delete(listener);
+  };
 }
 
 // Single shared AccessibilityInfo subscription for the entire app.
@@ -83,15 +90,5 @@ export function isReduceMotionEnabled(): boolean {
 
 /** React hook that subscribes to the shared Reduce Motion state. */
 export function useReducedMotion(): boolean {
-  const [reduced, setReduced] = useState<boolean>(reduceMotionState);
-
-  useEffect(() => {
-    setReduced(reduceMotionState);
-    listeners.add(setReduced);
-    return () => {
-      listeners.delete(setReduced);
-    };
-  }, []);
-
-  return reduced;
+  return useSyncExternalStore(subscribe, isReduceMotionEnabled, () => false);
 }

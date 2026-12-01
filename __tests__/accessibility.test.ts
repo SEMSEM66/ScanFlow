@@ -1,12 +1,22 @@
 import { describe, expect, it, jest, beforeEach } from '@jest/globals';
-import { AccessibilityInfo } from 'react-native';
-import { shouldAnnounce, announceForAccessibilitySafe } from '../src/utils/accessibility';
-import { de } from '../src/i18n/de';
-import { en } from '../src/i18n/en';
+
+jest.mock('react-native', () => ({
+  AccessibilityInfo: {
+    announceForAccessibility: jest.fn(),
+  },
+  AppState: {
+    currentState: 'active',
+  },
+}));
 
 jest.mock('../src/components/AppLockOverlay', () => ({
   useAppLock: () => ({ isLocked: false, config: null, reload: async () => {} }),
 }));
+
+import { AccessibilityInfo } from 'react-native';
+import { shouldAnnounce, announceForAccessibilitySafe } from '../src/utils/accessibility';
+import { de } from '../src/i18n/de';
+import { en } from '../src/i18n/en';
 
 describe('Lock-guarded VoiceOver announcements (src/utils/accessibility.ts)', () => {
   beforeEach(() => {

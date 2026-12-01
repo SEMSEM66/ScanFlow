@@ -78,9 +78,12 @@ export const PinPad: React.FC<PinPadProps> = ({
     const reduced = isReduceMotionEnabled();
     if (reduced) {
       shake.setValue(0);
-      setErrorFlash(true);
-      const timer = setTimeout(() => setErrorFlash(false), 500);
-      return () => clearTimeout(timer);
+      const startTimer = setTimeout(() => setErrorFlash(true), 0);
+      const clearTimer = setTimeout(() => setErrorFlash(false), 500);
+      return () => {
+        clearTimeout(startTimer);
+        clearTimeout(clearTimer);
+      };
     }
     const { shakeStepDuration } = motionConfig(false);
     shake.setValue(0);
