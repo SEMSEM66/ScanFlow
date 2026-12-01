@@ -71,6 +71,16 @@ describe('Theme Contrast & WCAG AA Compliance', () => {
       expect(ratio).toBeGreaterThanOrEqual(3.0);
     });
 
+    it('primaryText meets WCAG AA text contrast (≥ 4.5:1) on primarySubdued, surface, and surfaceSubdued', () => {
+      const onPrimarySubdued = getContrastRatio(lightColors.primaryText, lightColors.primarySubdued);
+      const onSurface = getContrastRatio(lightColors.primaryText, lightColors.surface);
+      const onSurfaceSubdued = getContrastRatio(lightColors.primaryText, lightColors.surfaceSubdued);
+
+      expect(onPrimarySubdued).toBeGreaterThanOrEqual(4.5);
+      expect(onSurface).toBeGreaterThanOrEqual(4.5);
+      expect(onSurfaceSubdued).toBeGreaterThanOrEqual(4.5);
+    });
+
     it('primary accent on primarySubdued and surfaceSubdued meets WCAG AA text contrast (≥ 4.5:1)', () => {
       const onPrimarySubdued = getContrastRatio(lightColors.primary, lightColors.primarySubdued);
       const onSurfaceSubdued = getContrastRatio(lightColors.primary, lightColors.surfaceSubdued);
@@ -92,16 +102,20 @@ describe('Theme Contrast & WCAG AA Compliance', () => {
       expect(ratio).toBeGreaterThanOrEqual(3.0);
     });
 
-    it('danger and dangerText meet WCAG AA text contrast (≥ 4.5:1) on surfaces and dangerSubdued', () => {
+    it('danger and dangerText meet WCAG AA text contrast (≥ 4.5:1) on surfaces, primarySubdued, and dangerSubdued', () => {
       const onSurface = getContrastRatio(lightColors.danger, lightColors.surface);
       const onSubdued = getContrastRatio(lightColors.danger, lightColors.surfaceSubdued);
       const onDangerSubdued = getContrastRatio(lightColors.danger, lightColors.dangerSubdued);
+      const dangerTextOnSurface = getContrastRatio(lightColors.dangerText, lightColors.surface);
       const dangerTextOnSubdued = getContrastRatio(lightColors.dangerText, lightColors.surfaceSubdued);
+      const dangerTextOnPrimarySubdued = getContrastRatio(lightColors.dangerText, lightColors.primarySubdued);
 
       expect(onSurface).toBeGreaterThanOrEqual(4.5);
       expect(onSubdued).toBeGreaterThanOrEqual(4.5);
       expect(onDangerSubdued).toBeGreaterThanOrEqual(4.5);
+      expect(dangerTextOnSurface).toBeGreaterThanOrEqual(4.5);
       expect(dangerTextOnSubdued).toBeGreaterThanOrEqual(4.5);
+      expect(dangerTextOnPrimarySubdued).toBeGreaterThanOrEqual(4.5);
     });
 
     it('favoriteText meets WCAG AA text contrast (≥ 4.5:1) on surfaces', () => {
@@ -156,6 +170,16 @@ describe('Theme Contrast & WCAG AA Compliance', () => {
       expect(ratio).toBeGreaterThanOrEqual(3.0);
     });
 
+    it('primaryText meets WCAG AA text contrast (≥ 4.5:1) on primarySubdued, surface, and surfaceSubdued', () => {
+      const onPrimarySubdued = getContrastRatio(darkColors.primaryText, darkColors.primarySubdued);
+      const onSurface = getContrastRatio(darkColors.primaryText, darkColors.surface);
+      const onSurfaceSubdued = getContrastRatio(darkColors.primaryText, darkColors.surfaceSubdued);
+
+      expect(onPrimarySubdued).toBeGreaterThanOrEqual(4.5);
+      expect(onSurface).toBeGreaterThanOrEqual(4.5);
+      expect(onSurfaceSubdued).toBeGreaterThanOrEqual(4.5);
+    });
+
     it('onPrimary text meets WCAG AA text contrast (≥ 4.5:1) on dark primary accent', () => {
       const onPrimary = getContrastRatio(darkColors.onPrimary, darkColors.primary);
       expect(onPrimary).toBeGreaterThanOrEqual(4.5);
@@ -166,14 +190,18 @@ describe('Theme Contrast & WCAG AA Compliance', () => {
       expect(ratio).toBeGreaterThanOrEqual(3.0);
     });
 
-    it('danger and dangerText meet WCAG AA text contrast (≥ 4.5:1) on surface and dangerSubdued', () => {
+    it('danger and dangerText meet WCAG AA text contrast (≥ 4.5:1) on surface, surfaceSubdued, primarySubdued, and dangerSubdued', () => {
       const onSurface = getContrastRatio(darkColors.danger, darkColors.surface);
       const onDangerSubdued = getContrastRatio(darkColors.danger, darkColors.dangerSubdued);
       const textOnSurface = getContrastRatio(darkColors.dangerText, darkColors.surface);
+      const textOnSubdued = getContrastRatio(darkColors.dangerText, darkColors.surfaceSubdued);
+      const textOnPrimarySubdued = getContrastRatio(darkColors.dangerText, darkColors.primarySubdued);
 
       expect(onSurface).toBeGreaterThanOrEqual(4.5);
       expect(onDangerSubdued).toBeGreaterThanOrEqual(4.5);
       expect(textOnSurface).toBeGreaterThanOrEqual(4.5);
+      expect(textOnSubdued).toBeGreaterThanOrEqual(4.5);
+      expect(textOnPrimarySubdued).toBeGreaterThanOrEqual(4.5);
     });
 
     it('favoriteText meets WCAG AA text contrast (≥ 4.5:1) on dark surfaces', () => {

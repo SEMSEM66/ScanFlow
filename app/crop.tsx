@@ -23,13 +23,13 @@ import { documentRepository, imagePipeline } from '../src/services';
 import { FULL_QUAD, isConvexQuad, polygonArea } from '../src/imaging/geometry';
 import { haptics } from '../src/utils/haptics';
 import { safeError, safeWarn } from '../src/utils/safeLog';
+import { getImageSizeAsync } from '../src/utils/cropHelpers';
 import type { PageFormat, Point, Quad } from '../src/types';
 
 const HANDLE_SIZE = 44;
 const LOUPE_SIZE = 112;
 const LOUPE_ZOOM = 2.5;
 const HANDLE_RING = 26;
-const PILL_HEIGHT = 40;
 const ACCENT = '#00D2FF';
 const INVALID = '#FF453A';
 
@@ -72,22 +72,15 @@ export default function CropScreen() {
           page = (await documentRepository.getPage(pageId))!;
         }
         const uri = page.proxyUri ?? page.originalUri;
-        Image.getSize(
-          uri,
-          (width, height) => {
-            if (cancelled) return;
-            setImageSize({ width, height });
-            setImageUri(uri);
-            const c = page!.corners ?? FULL_QUAD;
-            setCorners(c);
-            setInitialCorners(c);
-            setPageFormat(page!.pageFormat);
-            setLoading(false);
-          },
-          (err) => {
-            throw err;
-          }
-        );
+        const size = await getImageSizeAsync(uri);
+        if (cancelled) return;
+        setImageSize(size);
+        setImageUri(uri);
+        const c = page.corners ?? FULL_QUAD;
+        setCorners(c);
+        setInitialCorners(c);
+        setPageFormat(page.pageFormat);
+        setLoading(false);
       } catch (err) {
         safeError('[CropScreen] load error', err);
         if (!cancelled) {
@@ -258,13 +251,21 @@ export default function CropScreen() {
             ) : null}
             {corners.map((c, i) => {
               const p = toPx(c);
+              const cornerLabels = [
+                t.crop.cornerTopLeft,
+                t.crop.cornerTopRight,
+                t.crop.cornerBottomRight,
+                t.crop.cornerBottomLeft,
+              ] as const;
               return (
                 <View
                   key={i}
                   {...responders[i].panHandlers}
                   hitSlop={{ top: 12, bottom: 12, left: 12, right: 12 }}
                   style={[styles.handle, { transform: [{ translateX: p.x - HANDLE_SIZE / 2 }, { translateY: p.y - HANDLE_SIZE / 2 }] }]}
-                  accessibilityLabel={`corner-${i}`}
+                  accessible
+                  accessibilityLabel={cornerLabels[i]}
+                  accessibilityHint={t.crop.cornerHint}
                 >
                   <View style={[styles.handleRing, { borderColor: lineColor, backgroundColor: active === i ? 'rgba(0,210,255,0.25)' : 'transparent' }]} />
                 </View>
@@ -335,7 +336,12 @@ export default function CropScreen() {
       </View>
 
       <View style={styles.bottomBar}>
-        <TouchableOpacity style={styles.pillButton} onPress={handleDetect} disabled={detecting || loading}>
+        <TouchableOpacity
+          style={styles.pillButton}
+          onPress={handleDetect}
+          disabled={detecting || loading}
+          accessibilityRole="button"
+        >
           {detecting ? (
             <ActivityIndicator size="small" color="#FFFFFF" />
           ) : (
@@ -350,6 +356,7 @@ export default function CropScreen() {
             setCorners(FULL_QUAD);
           }}
           disabled={loading}
+          accessibilityRole="button"
         >
           <Icon name="arrow.up.left.and.arrow.down.right" size={16} color="#FFFFFF" />
           <Text maxFontSizeMultiplier={1.3} numberOfLines={1} style={styles.pillText}>{t.crop.fullImage}</Text>
@@ -361,6 +368,7 @@ export default function CropScreen() {
             setCorners(initialCorners);
           }}
           disabled={loading}
+          accessibilityRole="button"
         >
           <Icon name="arrow.clockwise" size={16} color="#FFFFFF" />
           <Text maxFontSizeMultiplier={1.3} numberOfLines={1} style={styles.pillText}>{t.crop.reset}</Text>
@@ -442,15 +450,17 @@ const styles = StyleSheet.create({
     color: '#000000',
     fontWeight: '700',
   },
-  bottomBar: { flexDirection: 'row', justifyContent: 'center', alignItems: 'center', gap: 10, paddingVertical: 14 },
+  bottomBar: { flexDirection: 'row', flexWrap: 'wrap', justifyContent: 'center', alignItems: 'center', gap: 10, paddingHorizontal: 16, paddingVertical: 14 },
   pillButton: {
     flexDirection: 'row',
     alignItems: 'center',
+    justifyContent: 'center',
     gap: 6,
     backgroundColor: 'rgba(255, 255, 255, 0.15)',
     paddingHorizontal: 14,
-    height: PILL_HEIGHT,
-    ...capsule(PILL_HEIGHT),
+    paddingVertical: 10,
+    minHeight: 44,
+    ...capsule(44),
   },
   pillText: { color: '#FFFFFF', fontSize: 14, fontWeight: '600' },
 });

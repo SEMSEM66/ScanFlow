@@ -73,6 +73,7 @@ interface AnnotationCanvasProps {
   onAnnotationTouchStart: (ann: PageAnnotation, evt: GestureResponderEvent) => void;
   onAnnotationTouchMove: (evt: GestureResponderEvent) => void;
   onAnnotationTouchEnd: () => void;
+  onDeleteAnnotation?: (id: string) => void;
 }
 
 export const AnnotationCanvas: React.FC<AnnotationCanvasProps> = ({
@@ -91,6 +92,7 @@ export const AnnotationCanvas: React.FC<AnnotationCanvasProps> = ({
   onAnnotationTouchStart,
   onAnnotationTouchMove,
   onAnnotationTouchEnd,
+  onDeleteAnnotation,
 }) => {
   const { colors, typography } = useTheme();
   const { t } = useTranslation();
@@ -198,7 +200,15 @@ export const AnnotationCanvas: React.FC<AnnotationCanvasProps> = ({
                   transform: [{ rotate: `${ann.rotation}deg` }],
                 },
               ]}
-              accessibilityRole="adjustable"
+              accessible
+              accessibilityRole="button"
+              accessibilityState={{ selected: isSel }}
+              accessibilityActions={[{ name: 'delete', label: t.annotations.removeSelected }]}
+              onAccessibilityAction={(event) => {
+                if (event.nativeEvent.actionName === 'delete') {
+                  onDeleteAnnotation?.(ann.id);
+                }
+              }}
               accessibilityLabel={
                 ann.type === 'redaction'
                   ? t.annotations.redaction
@@ -208,7 +218,9 @@ export const AnnotationCanvas: React.FC<AnnotationCanvasProps> = ({
                   ? t.annotations.addPen
                   : ann.type === 'signature'
                   ? t.annotations.defaultSignatureName
-                  : ann.text || ''
+                  : ann.type === 'date_stamp'
+                  ? ann.text || t.annotations.addDateStamp
+                  : ann.text || t.annotations.addText
               }
             >
               {ann.imagePngBase64 ? (

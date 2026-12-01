@@ -59,8 +59,8 @@ export const AnnotationToolbar: React.FC<AnnotationToolbarProps> = ({
           accessibilityRole="button"
           accessibilityLabel={t.annotations.insertSignature}
         >
-          <Icon name="signature" size={16} color={colors.primary} />
-          <Text style={[typography.caption1, styles.chipLabel, { color: colors.primary, fontWeight: '600' }]}>
+          <Icon name="signature" size={16} color={colors.primaryText} />
+          <Text style={[typography.caption1, styles.chipLabel, { color: colors.primaryText, fontWeight: '600' }]}>
             {t.annotations.insertSignature}
           </Text>
         </TouchableOpacity>

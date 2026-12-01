@@ -28,7 +28,7 @@ const CARD_PADDING = 14;
 const NESTED_RADIUS = concentric(CARD_RADIUS, CARD_PADDING);
 
 export const SettingsSectionSmartNaming: React.FC = () => {
-  const { colors, typography, spacing, isDark } = useTheme();
+  const { colors, typography, spacing } = useTheme();
   const { t, formatString } = useTranslation();
 
   const [smartNamingEnabled, setSmartNamingEnabled] = useState(true);
@@ -36,8 +36,6 @@ export const SettingsSectionSmartNaming: React.FC = () => {
   const [customRules, setCustomRules] = useState<CustomTagRule[]>([]);
   const [newKeyword, setNewKeyword] = useState('');
   const [newTag, setNewTag] = useState('');
-
-  const subduedPrimaryText = isDark ? colors.textPrimary : colors.primary;
 
   useEffect(() => {
     let active = true;
@@ -110,7 +108,7 @@ export const SettingsSectionSmartNaming: React.FC = () => {
         <View style={styles.toggleRow}>
           <View style={styles.toggleRowLeft}>
             <View style={[styles.iconBox, { backgroundColor: colors.primarySubdued }]}>
-              <Icon name="pencil.and.ellipsis.rectangle" size={20} color={colors.primary} />
+              <Icon name="pencil.and.ellipsis.rectangle" size={20} color={colors.primaryText} />
             </View>
             <View style={styles.rowText}>
               <Text style={[typography.bodyBold, { color: colors.textPrimary }]}>
@@ -152,13 +150,13 @@ export const SettingsSectionSmartNaming: React.FC = () => {
                   <Icon
                     name={isSelected ? 'checkmark.circle.fill' : 'circle'}
                     size={18}
-                    color={isSelected ? colors.primary : colors.textMuted}
+                    color={isSelected ? colors.primaryText : colors.textMuted}
                   />
                   <Text
                     style={[
                       typography.body,
                       {
-                        color: isSelected ? subduedPrimaryText : colors.textPrimary,
+                        color: isSelected ? colors.primaryText : colors.textPrimary,
                         fontWeight: isSelected ? '600' : '400',
                         marginLeft: 10,
                         flex: 1,

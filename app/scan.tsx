@@ -24,6 +24,7 @@ import { saveScan, ocrService } from '../src/services';
 import { scanDocumentTitle } from '../src/components/ScannerProvider';
 import { Button } from '../src/components/ui';
 import { safeError } from '../src/utils/safeLog';
+import { useSafeAnnouncement } from '../src/utils/accessibility';
 
 const { width: SCREEN_WIDTH, height: SCREEN_HEIGHT } = Dimensions.get('window');
 
@@ -54,6 +55,7 @@ export default function ScanScreen() {
   const { documentId, replacePageId } = useLocalSearchParams<{ documentId?: string; replacePageId?: string }>();
   const { colors, typography, spacing } = useTheme();
   const { t, formatString, language } = useTranslation();
+  const announce = useSafeAnnouncement();
   const [progressText, setProgressText] = useState<string | null>(null);
 
   // Camera & Media Library Permissions
@@ -125,7 +127,9 @@ export default function ScanScreen() {
           await finishWith([picture.uri]);
           return;
         }
+        const nextCount = capturedPages.length + 1;
         setCapturedPages((prev) => [...prev, picture.uri]);
+        announce(formatString(t.scan.pageCaptured, { count: nextCount }));
       }
     } catch (err) {
       safeError('[ScanScreen] Error taking photo:', err);
@@ -296,6 +300,8 @@ export default function ScanScreen() {
                 activeOpacity={0.8}
                 onPress={() => setIsReviewOpen(true)}
                 style={styles.thumbnailStackContainer}
+                accessibilityRole="button"
+                accessibilityLabel={formatString(t.scan.reviewPages, { count: capturedPages.length })}
               >
                 <View style={styles.stackedCardBack} />
                 <View style={styles.stackedCardMiddle} />
@@ -314,6 +320,8 @@ export default function ScanScreen() {
                 activeOpacity={0.7}
                 onPress={handleGalleryImport}
                 style={styles.galleryButton}
+                accessibilityRole="button"
+                accessibilityLabel={t.scan.importFromGallery}
               >
                 <Icon name="photo.on.rectangle" size={26} color="#FFFFFF" />
               </TouchableOpacity>
@@ -326,6 +334,8 @@ export default function ScanScreen() {
             onPress={handleCapture}
             disabled={isCapturing}
             style={styles.shutterOuterRing}
+            accessibilityRole="button"
+            accessibilityLabel={t.scan.takePhoto}
           >
             <View style={styles.shutterInnerCircle} />
           </TouchableOpacity>
@@ -338,6 +348,7 @@ export default function ScanScreen() {
                 onPress={handleFinishScan}
                 disabled={isSaving}
                 style={[styles.doneButton, { backgroundColor: colors.primary }]}
+                accessibilityRole="button"
               >
                 {isSaving ? (
                   <ActivityIndicator size="small" color="#FFFFFF" />
