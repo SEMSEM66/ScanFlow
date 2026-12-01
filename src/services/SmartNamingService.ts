@@ -4,6 +4,7 @@ import { folderRepository } from './FolderRepository';
 import {
   DEFAULT_SMART_NAMING_TEMPLATE,
   formatSmartDocumentTitle,
+  suggestTagsFromOcr,
 } from '../utils/organization';
 
 const TEMPLATE_KEY = 'scanflow_smart_naming_template';
@@ -105,8 +106,19 @@ export class SmartNamingService {
     if (!enabled) return false;
 
     const existing = await documentRepository.getById(documentId);
-    if (!existing || !existing.document.titleAuto) {
-      return false; // Not found or title was already customized by the user
+    if (!existing) {
+      return false;
+    }
+
+    if ((existing.document.tags ?? []).length === 0) {
+      const suggestedTags = suggestTagsFromOcr(ocrText);
+      if (suggestedTags.length > 0) {
+        await documentRepository.setTags(documentId, suggestedTags);
+      }
+    }
+
+    if (!existing.document.titleAuto) {
+      return false; // Title was already customized by the user
     }
 
     let folderName: string | null = null;

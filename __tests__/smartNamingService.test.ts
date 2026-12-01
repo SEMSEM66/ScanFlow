@@ -20,11 +20,13 @@ const mockDoc = {
     folderId: 'folder_1',
     createdAt: new Date('2026-11-29T10:00:00Z').getTime(),
     titleAuto: true,
+    tags: [] as string[],
   },
   pages: [{ id: 'p1', pageNumber: 1 }],
 };
 
 const appliedTitles: string[] = [];
+const appliedTagSets: string[][] = [];
 
 jest.mock('../src/services/DocumentRepository', () => ({
   documentRepository: {
@@ -32,6 +34,11 @@ jest.mock('../src/services/DocumentRepository', () => ({
     applySmartTitleIfAuto: async (id: string, title: string) => {
       appliedTitles.push(title);
       return true;
+    },
+    setTags: async (id: string, tags: string[]) => {
+      appliedTagSets.push(tags);
+      mockDoc.document.tags = tags;
+      return tags;
     },
   },
 }));
@@ -50,6 +57,9 @@ describe('SmartNamingService', () => {
   beforeEach(() => {
     mockStore.clear();
     appliedTitles.length = 0;
+    appliedTagSets.length = 0;
+    mockDoc.document.titleAuto = true;
+    mockDoc.document.tags = [];
     service = new SmartNamingService();
   });
 
@@ -101,6 +111,28 @@ describe('SmartNamingService', () => {
       const res = await service.onPageOcrCompleted('doc_1', 2, 'Some text');
       expect(res).toBe(false);
       expect(appliedTitles).toHaveLength(0);
+      expect(appliedTagSets).toHaveLength(0);
+    });
+
+    it('applies suggested OCR tags only when document has no existing tags', async () => {
+      await service.onPageOcrCompleted('doc_1', 1, 'Telekom Rechnung IBAN DE89370400440532013000');
+      expect(appliedTagSets).toEqual([['Rechnung']]);
+
+      // Subsequent OCR does not overwrite existing tags
+      await service.onPageOcrCompleted('doc_1', 1, 'Steuerbescheid Finanzamt');
+      expect(appliedTagSets).toHaveLength(1);
+      expect(mockDoc.document.tags).toEqual(['Rechnung']);
+    });
+
+    it('does not overwrite user-set tags or custom title', async () => {
+      mockDoc.document.titleAuto = false;
+      mockDoc.document.tags = ['Privat'];
+
+      const res = await service.onPageOcrCompleted('doc_1', 1, 'Rechnung Finanzamt');
+      expect(res).toBe(false);
+      expect(appliedTitles).toHaveLength(0);
+      expect(appliedTagSets).toHaveLength(0);
+      expect(mockDoc.document.tags).toEqual(['Privat']);
     });
   });
 });

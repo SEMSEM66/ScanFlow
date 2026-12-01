@@ -176,3 +176,14 @@ test('notices for the same document are merged until taken', () => {
   expect(scanNotices.take('doc_1')).toEqual({ pageIds: ['a', 'b'], undetectedPageIds: ['b'] });
   expect(scanNotices.take('doc_1')).toBeNull();
 });
+
+test('notices merge optional blankPageIds and sidewaysPageIds when present', () => {
+  scanNotices.push('doc_1', { pageIds: ['a'], undetectedPageIds: [], blankPageIds: ['a'] });
+  scanNotices.push('doc_1', { pageIds: ['b'], undetectedPageIds: [], sidewaysPageIds: ['b'] });
+  expect(scanNotices.take('doc_1')).toEqual({
+    pageIds: ['a', 'b'],
+    undetectedPageIds: [],
+    blankPageIds: ['a'],
+    sidewaysPageIds: ['b'],
+  });
+});

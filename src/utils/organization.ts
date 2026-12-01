@@ -259,3 +259,46 @@ export function formatSmartDocumentTitle(
 
   return cleaned.length > 0 ? cleaned : `Scan ${fallbackDate} ${timeStr}`;
 }
+
+const OCR_TAG_RULES: readonly { tag: string; pattern: RegExp }[] = [
+  {
+    tag: 'Rechnung',
+    pattern: /\b(rechnung|rechnungsnummer|rechnungsdatum|iban|zahlungsziel|fälligkeitsdatum|invoice)\b/i,
+  },
+  {
+    tag: 'Vertrag',
+    pattern: /\b(vertrag|mietvertrag|arbeitsvertrag|kündigung|kündigungsfrist|contract)\b/i,
+  },
+  {
+    tag: 'Steuer',
+    pattern: /\b(steuerbescheid|finanzamt|steuererklärung|steuernummer|einkommensteuer|lohnsteuer|umsatzsteuer)\b/i,
+  },
+  {
+    tag: 'Gesundheit',
+    pattern: /\b(arzt|arztbrief|rezept|befund|krankenkasse|patient|diagnose|apotheke)\b/i,
+  },
+  {
+    tag: 'Versicherung',
+    pattern: /\b(versicherung|police|versicherungsschein|schadensmeldung|deckungszusage|haftpflicht)\b/i,
+  },
+  {
+    tag: 'Beleg',
+    pattern: /\b(quittung|kassenbon|beleg|zahlungsbeleg|receipt)\b/i,
+  },
+];
+
+/**
+ * Deterministically suggests DACH document category tags from OCR text.
+ * Additive-only helper: callers must only apply when the document has no user tags.
+ */
+export function suggestTagsFromOcr(ocrText: string | null | undefined): string[] {
+  if (!ocrText) return [];
+  const sample = ocrText.slice(0, 12000);
+  const suggested: string[] = [];
+  for (const rule of OCR_TAG_RULES) {
+    if (rule.pattern.test(sample)) {
+      suggested.push(rule.tag);
+    }
+  }
+  return normalizeTagList(suggested);
+}

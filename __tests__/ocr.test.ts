@@ -1,12 +1,15 @@
-import { describe, expect, it } from '@jest/globals';
+import { describe, expect, it, jest } from '@jest/globals';
 import {
+  DEFAULT_OCR_LANGUAGES,
   OCR_VERSION,
+  canonicalOcrLanguages,
   documentText,
   escapeLike,
   findSnippet,
   groupRows,
   joinHyphenation,
   normalizeForSearch,
+  normalizeOcrLanguages,
   ocrKey,
   pageText,
   parseLines,
@@ -59,6 +62,23 @@ describe('ocrKey (staleness of the stored text)', () => {
     const stored = parseCorners(serializeCorners(raw));
     expect(ocrKey({ ...base, corners: stored })).toBe(ocrKey({ ...base, corners: raw }));
     expect(ocrKey({ ...base, corners: parseCorners(serializeCorners(stored)) })).toBe(ocrKey({ ...base, corners: stored }));
+  });
+
+  it('preserves bit-identical v1 hash for default languages and invalidates on non-default languages', () => {
+    expect(ocrKey(base, DEFAULT_OCR_LANGUAGES)).toBe('7b599755');
+    expect(ocrKey(base, ['en-US', 'de-DE'])).toBe('7b599755');
+    expect(ocrKey(base, ['  de-DE ', 'en-US', 'de-DE'])).toBe('7b599755');
+    expect(ocrKey(base, [])).toBe('7b599755');
+    expect(ocrKey({ ...base, corners: quad, rotation: 90 }, ['de-DE', 'en-US'])).toBe('ec4252eb');
+
+    const frKey = ocrKey(base, ['fr-FR', 'en-US']);
+    expect(frKey).not.toBe('7b599755');
+    expect(ocrKey(base, ['en-US', 'fr-FR'])).toBe(frKey);
+    expect(ocrKey(base, ['de-DE'])).not.toBe('7b599755');
+    expect(ocrKey(base, ['de-DE', 'en-US', 'fr-FR'])).not.toBe('7b599755');
+
+    expect(normalizeOcrLanguages(['  fr-FR ', 'en-US', 'fr-FR', ''])).toEqual(['fr-FR', 'en-US']);
+    expect(canonicalOcrLanguages(['fr-FR', 'en-US'])).toEqual(['en-US', 'fr-FR']);
   });
 });
 
@@ -281,5 +301,66 @@ describe('Apple Vision result conversion', () => {
     expect(lines[1].confidence).toBe(1);
     expect(linesFromVision(null)).toEqual([]);
     expect(linesFromVision({ width: 1, height: 1, lines: [] })).toEqual([]);
+  });
+});
+
+describe('OcrService language invalidation', () => {
+  it('re-queues previously recognized default-language pages and updates stats when setLanguages changes', async () => {
+    jest.resetModules();
+    const store = new Map<string, string>();
+    const defaultKey = ocrKey({ originalUri: 'file:///scans/p1.jpg', corners: null, rotation: 0 });
+    const rows = [
+      {
+        id: 'p1',
+        document_id: 'doc_1',
+        page_number: 1,
+        original_uri: 'file:///scans/p1.jpg',
+        corners: null,
+        rotation: 0,
+        doc_created_at: 1700000000000,
+        ocr_key: defaultKey,
+      },
+    ];
+
+    jest.doMock('react-native', () => ({ AppState: { currentState: 'background', addEventListener: jest.fn() } }));
+    jest.doMock('expo-file-system/legacy', () => ({}));
+    jest.doMock('expo-secure-store', () => ({
+      AFTER_FIRST_UNLOCK_THIS_DEVICE_ONLY: 'afterFirstUnlockThisDeviceOnly',
+      getItemAsync: async (key: string) => store.get(key) ?? null,
+      setItemAsync: async (key: string, val: string) => {
+        store.set(key, val);
+      },
+    }));
+    jest.doMock('../modules/scanflow-ocr', () => ({
+      ScanFlowOcr: {
+        supportedLanguagesAsync: async () => ['de-DE', 'en-US', 'fr-FR'],
+      },
+    }));
+    jest.doMock('../src/db/database', () => ({
+      getDatabase: async () => ({
+        getAllAsync: async () => rows,
+      }),
+    }));
+    jest.doMock('../src/services/DocumentRepository', () => ({ documentRepository: {} }));
+    jest.doMock('../src/services/ImagePipelineService', () => ({ imagePipeline: {} }));
+    jest.doMock('../src/services/PageTextRepository', () => ({ pageTextRepository: {} }));
+    jest.doMock('../src/services/SmartNamingService', () => ({ smartNamingService: {} }));
+    jest.doMock('../src/services/StorageService', () => ({ storageService: {} }));
+
+    const { OcrService } = require('../src/services/OcrService') as typeof import('../src/services/OcrService');
+    const svc = new OcrService();
+
+    expect(await svc.getLanguages()).toEqual(['de-DE', 'en-US']);
+    expect(await svc.stats()).toEqual({ total: 1, recognized: 1 });
+    expect(await svc.listPending()).toEqual([]);
+
+    await svc.setLanguages(['fr-FR']);
+    expect(await svc.getLanguages()).toEqual(['fr-FR']);
+    expect(await svc.stats()).toEqual({ total: 1, recognized: 0 });
+    const pending = await svc.listPending();
+    expect(pending).toHaveLength(1);
+    expect(pending[0].pageId).toBe('p1');
+    expect(pending[0].key).not.toBe(defaultKey);
+    expect(await svc.getSupportedLanguages()).toEqual(['de-DE', 'en-US', 'fr-FR']);
   });
 });
