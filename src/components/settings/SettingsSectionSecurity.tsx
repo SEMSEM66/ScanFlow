@@ -33,8 +33,7 @@ export interface SettingsSectionSecurityProps {
 const CARD_RADIUS = radius.lg;
 const CARD_PADDING = 14;
 const NESTED_RADIUS = concentric(CARD_RADIUS, CARD_PADDING);
-const PILL_HEIGHT = 28;
-const PILL_HIT_SLOP = { top: 8, bottom: 8, left: 6, right: 6 };
+const PILL_HEIGHT = 44;
 
 export const SettingsSectionSecurity: React.FC<SettingsSectionSecurityProps> = ({
   appLockEnabled,
@@ -272,7 +271,6 @@ export const SettingsSectionSecurity: React.FC<SettingsSectionSecurityProps> = (
                 <TouchableOpacity
                   activeOpacity={0.7}
                   onPress={() => void handleChangePin()}
-                  hitSlop={PILL_HIT_SLOP}
                   style={[styles.smallPillBtn, { backgroundColor: colors.surfaceSubdued }]}
                   accessibilityRole="button"
                 >
@@ -283,7 +281,6 @@ export const SettingsSectionSecurity: React.FC<SettingsSectionSecurityProps> = (
                 <TouchableOpacity
                   activeOpacity={0.7}
                   onPress={() => void handleRemovePin()}
-                  hitSlop={PILL_HIT_SLOP}
                   style={[styles.smallPillBtn, { backgroundColor: colors.surfaceSubdued }]}
                   accessibilityRole="button"
                 >
@@ -296,7 +293,6 @@ export const SettingsSectionSecurity: React.FC<SettingsSectionSecurityProps> = (
               <TouchableOpacity
                 activeOpacity={0.7}
                 onPress={() => void handleSetupPin()}
-                hitSlop={PILL_HIT_SLOP}
                 style={[styles.smallPillBtn, { backgroundColor: colors.surfaceSubdued }]}
                 accessibilityRole="button"
               >
@@ -380,8 +376,10 @@ const styles = StyleSheet.create({
   },
   actionRow: {
     flexDirection: 'row',
+    flexWrap: 'wrap',
     justifyContent: 'space-between',
     alignItems: 'center',
+    gap: 10,
   },
   toggleRowLeft: {
     flexDirection: 'row',
@@ -397,15 +395,17 @@ const styles = StyleSheet.create({
     marginRight: 12,
   },
   smallPillBtn: {
-    height: PILL_HEIGHT,
+    minHeight: PILL_HEIGHT,
     ...capsule(PILL_HEIGHT),
     paddingHorizontal: 14,
+    paddingVertical: 10,
     justifyContent: 'center',
+    alignItems: 'center',
   },
   pillRow: {
     flexDirection: 'row',
-    gap: 6,
-    marginLeft: 8,
+    flexWrap: 'wrap',
+    gap: 8,
   },
   rowText: {
     flex: 1,

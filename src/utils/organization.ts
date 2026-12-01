@@ -13,6 +13,16 @@ export const TRASH_RETENTION_MS = TRASH_RETENTION_DAYS * 24 * 60 * 60 * 1000;
 export const MAX_TAG_LENGTH = 32;
 export const MAX_TAGS_PER_DOCUMENT = 12;
 
+export const MAX_CUSTOM_TAG_RULES = 20;
+export const MAX_CUSTOM_TAG_RULES_BYTES = 2048;
+export const MIN_CUSTOM_TAG_KEYWORD_LENGTH = 2;
+export const MAX_CUSTOM_TAG_KEYWORD_LENGTH = 48;
+
+export interface CustomTagRule {
+  keyword: string;
+  tag: string;
+}
+
 export const DEFAULT_SMART_NAMING_TEMPLATE = 'Scan {date} {time}';
 
 export const SMART_NAMING_PRESETS: readonly string[] = [
@@ -287,14 +297,100 @@ const OCR_TAG_RULES: readonly { tag: string; pattern: RegExp }[] = [
   },
 ];
 
+export function utf8ByteLength(text: string): number {
+  if (typeof TextEncoder !== 'undefined') {
+    return new TextEncoder().encode(text).length;
+  }
+  let bytes = 0;
+  for (let i = 0; i < text.length; i++) {
+    const code = text.charCodeAt(i);
+    if (code < 0x80) bytes += 1;
+    else if (code < 0x800) bytes += 2;
+    else if (code >= 0xd800 && code <= 0xdbff) {
+      bytes += 4;
+      i++;
+    } else bytes += 3;
+  }
+  return bytes;
+}
+
+/** Validates and normalizes a single custom keyword -> tag rule. */
+export function normalizeCustomTagRule(raw: unknown): CustomTagRule | null {
+  if (!raw || typeof raw !== 'object') return null;
+  const candidate = raw as { keyword?: unknown; tag?: unknown };
+  if (typeof candidate.keyword !== 'string') return null;
+  const keyword = candidate.keyword.replace(/\s+/g, ' ').trim().slice(0, MAX_CUSTOM_TAG_KEYWORD_LENGTH);
+  if (keyword.length < MIN_CUSTOM_TAG_KEYWORD_LENGTH) return null;
+  const tag = normalizeTag(candidate.tag);
+  if (!tag) return null;
+  return { keyword, tag };
+}
+
 /**
- * Deterministically suggests DACH document category tags from OCR text.
+ * Validates, deduplicates, and bounds custom keyword -> tag rules:
+ * - At most `MAX_CUSTOM_TAG_RULES` (20) rules
+ * - Serialized JSON UTF-8 byte size `<= MAX_CUSTOM_TAG_RULES_BYTES` (2048 bytes)
+ * - Every keyword has length >= 2 (never matches every page)
+ */
+export function normalizeCustomTagRules(
+  input: readonly unknown[] | null | undefined
+): CustomTagRule[] {
+  if (!Array.isArray(input)) return [];
+  const seen = new Set<string>();
+  const out: CustomTagRule[] = [];
+  for (const item of input) {
+    const rule = normalizeCustomTagRule(item);
+    if (!rule) continue;
+    const dedupeKey = `${rule.keyword.toLocaleLowerCase('de-DE')}\0${rule.tag.toLocaleLowerCase('de-DE')}`;
+    if (seen.has(dedupeKey)) continue;
+    if (out.length >= MAX_CUSTOM_TAG_RULES) break;
+    const candidate = [...out, rule];
+    if (utf8ByteLength(JSON.stringify(candidate)) > MAX_CUSTOM_TAG_RULES_BYTES) {
+      continue;
+    }
+    seen.add(dedupeKey);
+    out.push(rule);
+  }
+  return out;
+}
+
+export function parseCustomTagRules(json: string | null | undefined): CustomTagRule[] {
+  if (!json) return [];
+  try {
+    const parsed: unknown = JSON.parse(json);
+    if (!Array.isArray(parsed)) return [];
+    return normalizeCustomTagRules(parsed);
+  } catch {
+    return [];
+  }
+}
+
+export function serializeCustomTagRules(
+  rules: readonly CustomTagRule[] | null | undefined
+): string {
+  return JSON.stringify(normalizeCustomTagRules(rules));
+}
+
+/**
+ * Deterministically suggests DACH document category tags from OCR text,
+ * optionally evaluating user-defined local keyword -> tag rules.
  * Additive-only helper: callers must only apply when the document has no user tags.
  */
-export function suggestTagsFromOcr(ocrText: string | null | undefined): string[] {
+export function suggestTagsFromOcr(
+  ocrText: string | null | undefined,
+  customRules?: readonly CustomTagRule[] | null
+): string[] {
   if (!ocrText) return [];
   const sample = ocrText.slice(0, 12000);
+  const sampleLower = sample.toLocaleLowerCase('de-DE');
   const suggested: string[] = [];
+
+  for (const rule of normalizeCustomTagRules(customRules)) {
+    if (sampleLower.includes(rule.keyword.toLocaleLowerCase('de-DE'))) {
+      suggested.push(rule.tag);
+    }
+  }
+
   for (const rule of OCR_TAG_RULES) {
     if (rule.pattern.test(sample)) {
       suggested.push(rule.tag);

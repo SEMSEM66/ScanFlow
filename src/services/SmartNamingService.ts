@@ -4,20 +4,30 @@ import { folderRepository } from './FolderRepository';
 import {
   DEFAULT_SMART_NAMING_TEMPLATE,
   formatSmartDocumentTitle,
+  normalizeCustomTagRules,
+  parseCustomTagRules,
+  serializeCustomTagRules,
   suggestTagsFromOcr,
+  type CustomTagRule,
 } from '../utils/organization';
 
 const TEMPLATE_KEY = 'scanflow_smart_naming_template';
 const ENABLED_KEY = 'scanflow_smart_naming_enabled';
 const COUNTER_KEY = 'scanflow_smart_naming_counter';
+const CUSTOM_TAG_RULES_KEY = 'scanflow_custom_tag_rules';
 
 const CONFIG_OPTS: SecureStore.SecureStoreOptions = {
   keychainAccessible: SecureStore.AFTER_FIRST_UNLOCK_THIS_DEVICE_ONLY,
 };
 
+const RULES_OPTS: SecureStore.SecureStoreOptions = {
+  keychainAccessible: SecureStore.WHEN_UNLOCKED_THIS_DEVICE_ONLY,
+};
+
 export class SmartNamingService {
   private templateCache: string | null = null;
   private enabledCache: boolean | null = null;
+  private customRulesCache: CustomTagRule[] | null = null;
 
   async isEnabled(): Promise<boolean> {
     if (this.enabledCache !== null) return this.enabledCache;
@@ -58,6 +68,32 @@ export class SmartNamingService {
     } catch (err) {
       console.warn('[SmartNamingService] Could not save template:', err);
     }
+  }
+
+  async getCustomTagRules(): Promise<CustomTagRule[]> {
+    if (this.customRulesCache !== null) return this.customRulesCache;
+    try {
+      const raw = await SecureStore.getItemAsync(CUSTOM_TAG_RULES_KEY, RULES_OPTS);
+      this.customRulesCache = parseCustomTagRules(raw);
+    } catch {
+      this.customRulesCache = [];
+    }
+    return this.customRulesCache;
+  }
+
+  async setCustomTagRules(rules: readonly CustomTagRule[]): Promise<CustomTagRule[]> {
+    const clean = normalizeCustomTagRules(rules);
+    this.customRulesCache = clean;
+    try {
+      await SecureStore.setItemAsync(
+        CUSTOM_TAG_RULES_KEY,
+        serializeCustomTagRules(clean),
+        RULES_OPTS
+      );
+    } catch (err) {
+      console.warn('[SmartNamingService] Could not save custom tag rules:', err);
+    }
+    return clean;
   }
 
   /**
@@ -111,7 +147,8 @@ export class SmartNamingService {
     }
 
     if ((existing.document.tags ?? []).length === 0) {
-      const suggestedTags = suggestTagsFromOcr(ocrText);
+      const customRules = await this.getCustomTagRules();
+      const suggestedTags = suggestTagsFromOcr(ocrText, customRules);
       if (suggestedTags.length > 0) {
         await documentRepository.setTags(documentId, suggestedTags);
       }

@@ -1,18 +1,25 @@
 import { describe, expect, it } from '@jest/globals';
 import {
+  MAX_CUSTOM_TAG_RULES,
+  MAX_CUSTOM_TAG_RULES_BYTES,
   daysRemainingInTrash,
   extractFirstLineFromOcr,
   extractSmartDateFromText,
   formatSmartDocumentTitle,
   hasTag,
   isTrashExpired,
+  normalizeCustomTagRule,
+  normalizeCustomTagRules,
   normalizeTag,
   normalizeTagList,
+  parseCustomTagRules,
   parseTags,
+  serializeCustomTagRules,
   serializeTags,
   suggestTagsFromOcr,
   TRASH_RETENTION_DAYS,
   TRASH_RETENTION_MS,
+  utf8ByteLength,
 } from '../src/utils/organization';
 
 describe('M3 Organization: 30-day Trash retention', () => {
@@ -131,5 +138,56 @@ describe('M3 Organization: Deterministic Smart Keyword Auto-Tagging (PROD-6)', (
     expect(suggestTagsFromOcr('')).toEqual([]);
     expect(suggestTagsFromOcr(null)).toEqual([]);
     expect(suggestTagsFromOcr('Hallo Welt ohne Schlüsselwörter')).toEqual([]);
+  });
+});
+
+describe('PROD2-4: User-Editable Custom Smart-Tagging Rules', () => {
+  it('rejects empty, whitespace, and 1-char keywords so rules never match every page', () => {
+    expect(normalizeCustomTagRule({ keyword: '', tag: 'Bank' })).toBeNull();
+    expect(normalizeCustomTagRule({ keyword: '   ', tag: 'Bank' })).toBeNull();
+    expect(normalizeCustomTagRule({ keyword: 'a', tag: 'Bank' })).toBeNull();
+    expect(normalizeCustomTagRule({ keyword: 'ab', tag: '   ' })).toBeNull();
+    expect(normalizeCustomTagRule({ keyword: 'Sparkasse', tag: 'Bank' })).toEqual({
+      keyword: 'Sparkasse',
+      tag: 'Bank',
+    });
+  });
+
+  it('caps rules at MAX_CUSTOM_TAG_RULES (20) and <= 2048 UTF-8 bytes', () => {
+    const manyRules = Array.from({ length: 30 }, (_, i) => ({
+      keyword: `keyword_${i + 1}`,
+      tag: `Tag_${i + 1}`,
+    }));
+    const normalized = normalizeCustomTagRules(manyRules);
+    expect(normalized.length).toBe(MAX_CUSTOM_TAG_RULES);
+    expect(utf8ByteLength(serializeCustomTagRules(normalized))).toBeLessThanOrEqual(
+      MAX_CUSTOM_TAG_RULES_BYTES
+    );
+
+    // Oversized UTF-8 rules (multi-byte umlauts/emoji) must stay <= 2048 bytes
+    const heavyRules = Array.from({ length: 20 }, (_, i) => ({
+      keyword: `Schlüsselwort_Übung_${i}_${'ä'.repeat(30)}`,
+      tag: `Kategorie_${i}_${'ö'.repeat(20)}`,
+    }));
+    const serializedHeavy = serializeCustomTagRules(heavyRules);
+    expect(utf8ByteLength(serializedHeavy)).toBeLessThanOrEqual(MAX_CUSTOM_TAG_RULES_BYTES);
+    expect(parseCustomTagRules(serializedHeavy).length).toBeLessThan(20);
+  });
+
+  it('matches custom rules case-insensitively and combines with built-in DACH rules', () => {
+    const rules = [
+      { keyword: 'Telekom', tag: 'Mobilfunk' },
+      { keyword: 'Sparkasse', tag: 'Bank' },
+      { keyword: '', tag: 'Invalid' }, // ignored
+      { keyword: 'x', tag: 'InvalidShort' }, // ignored
+    ];
+    expect(
+      suggestTagsFromOcr('Rechnung der deutschen telekom über 39,95 EUR', rules)
+    ).toEqual(['Mobilfunk', 'Rechnung']);
+  });
+
+  it('deduplicates tags via normalizeTagList across custom and built-in rules', () => {
+    const rules = [{ keyword: 'stadtwerke', tag: 'rechnung' }];
+    expect(suggestTagsFromOcr('Stadtwerke Rechnung Nr. 123', rules)).toEqual(['rechnung']);
   });
 });

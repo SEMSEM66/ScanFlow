@@ -1,6 +1,7 @@
 import React, { createContext, useCallback, useContext, useMemo, useRef, useState } from 'react';
 import { ActivityIndicator, Alert, Linking, StyleSheet, Text, View } from 'react-native';
 import { router } from 'expo-router';
+import { Camera } from 'expo-camera';
 import * as ImagePicker from 'expo-image-picker';
 import { corner, radius, useTheme } from '../theme';
 import { useTranslation } from '../i18n';
@@ -10,6 +11,8 @@ import { ocrService } from '../services/OcrService';
 import { saveScan, type SavedScan, type ScanTarget } from '../services/ScanImportService';
 import { storageService } from '../services/StorageService';
 import { useSafeAnnouncement } from '../utils/accessibility';
+import { shouldShowPermissionPrimer } from '../utils/onboardingState';
+import { PermissionPrimerModal, type PermissionPrimerKind } from './PermissionPrimerModal';
 import type { LanguageMode } from '../types';
 
 /**
@@ -73,6 +76,46 @@ export const ScannerProvider: React.FC<{ children: React.ReactNode }> = ({ child
   const busyRef = useRef(false);
   const [busy, setBusy] = useState(false);
   const [progress, setProgress] = useState<string | null>(null);
+  const [primerState, setPrimerState] = useState<{ visible: boolean; kind: PermissionPrimerKind }>({
+    visible: false,
+    kind: 'camera',
+  });
+  const primerResolveRef = useRef<((proceed: boolean) => void) | null>(null);
+  const primerDecisionRef = useRef(false);
+  const primerTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+
+  const settlePrimer = useCallback(() => {
+    if (primerTimerRef.current) {
+      clearTimeout(primerTimerRef.current);
+      primerTimerRef.current = null;
+    }
+    const resolve = primerResolveRef.current;
+    primerResolveRef.current = null;
+    if (resolve) {
+      resolve(primerDecisionRef.current);
+    }
+  }, []);
+
+  const showPrimer = useCallback(
+    (kind: PermissionPrimerKind): Promise<boolean> =>
+      new Promise((resolve) => {
+        primerDecisionRef.current = false;
+        primerResolveRef.current = resolve;
+        setPrimerState({ visible: true, kind });
+      }),
+    []
+  );
+
+  const closePrimer = useCallback(
+    (proceed: boolean) => {
+      primerDecisionRef.current = proceed;
+      setPrimerState((prev) => ({ ...prev, visible: false }));
+      // Safety fallback if Modal.onDismiss does not fire
+      if (primerTimerRef.current) clearTimeout(primerTimerRef.current);
+      primerTimerRef.current = setTimeout(settlePrimer, 900);
+    },
+    [settlePrimer]
+  );
 
   const offerCamera = useCallback(
     (target: ScanTarget) => {
@@ -129,6 +172,12 @@ export const ScannerProvider: React.FC<{ children: React.ReactNode }> = ({ child
       let pages: string[] | null;
       try {
         const mode = await authService.getScannerMode();
+        const camPerm = await Camera.getCameraPermissionsAsync();
+        if (shouldShowPermissionPrimer(camPerm.status)) {
+          const proceed = await showPrimer('camera');
+          if (!proceed) return { status: 'cancelled' };
+        }
+
         if (mode === 'camera' || !documentScanner.isSystemScannerAvailable()) {
           router.push(cameraRoute(target));
           return { status: 'camera' };
@@ -162,7 +211,7 @@ export const ScannerProvider: React.FC<{ children: React.ReactNode }> = ({ child
       }
       return outcome;
     },
-    [offerCamera, store, t]
+    [offerCamera, showPrimer, store, t]
   );
 
   const importFromLibrary = useCallback(
@@ -172,6 +221,12 @@ export const ScannerProvider: React.FC<{ children: React.ReactNode }> = ({ child
       let uris: string[];
       const single = !!target.replacePageId;
       try {
+        const libPerm = await ImagePicker.getMediaLibraryPermissionsAsync();
+        if (shouldShowPermissionPrimer(libPerm.status)) {
+          const proceed = await showPrimer('photos');
+          if (!proceed) return { status: 'cancelled' };
+        }
+
         const result = await ImagePicker.launchImageLibraryAsync({
           mediaTypes: ['images'],
           allowsMultipleSelection: !single,
@@ -191,7 +246,7 @@ export const ScannerProvider: React.FC<{ children: React.ReactNode }> = ({ child
       }
       return store(single ? uris.slice(0, 1) : uris, target, true);
     },
-    [store, t]
+    [showPrimer, store, t]
   );
 
   const value = useMemo(() => ({ scan, importFromLibrary, busy }), [scan, importFromLibrary, busy]);
@@ -208,6 +263,13 @@ export const ScannerProvider: React.FC<{ children: React.ReactNode }> = ({ child
             </View>
           </View>
         ) : null}
+        <PermissionPrimerModal
+          visible={primerState.visible}
+          kind={primerState.kind}
+          onContinue={() => closePrimer(true)}
+          onCancel={() => closePrimer(false)}
+          onDismiss={settlePrimer}
+        />
       </View>
     </ScannerContext.Provider>
   );

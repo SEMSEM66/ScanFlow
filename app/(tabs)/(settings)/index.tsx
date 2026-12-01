@@ -29,6 +29,7 @@ import { EXPORT_DPI_PRESETS } from '../../../src/imaging/pageFormat';
 import { PinSetupModal, type PinFlow } from '../../../src/components/PinSetupModal';
 import { PaywallModal } from '../../../src/components/PaywallModal';
 import { LegalModal, type LegalDocType } from '../../../src/components/LegalModal';
+import { OnboardingModal } from '../../../src/components/OnboardingModal';
 import { useAppLock } from '../../../src/components/AppLockOverlay';
 import { SettingsSectionOcr } from '../../../src/components/settings/SettingsSectionOcr';
 import { SettingsSectionSecurity } from '../../../src/components/settings/SettingsSectionSecurity';
@@ -71,6 +72,7 @@ export default function SettingsScreen() {
     visible: false,
     type: 'privacy',
   });
+  const [whatsNewVisible, setWhatsNewVisible] = useState(false);
 
   useEffect(() => {
     const unsub = monetizationService.subscribe((val) => {
@@ -185,6 +187,9 @@ export default function SettingsScreen() {
     <SafeAreaView style={[styles.container, { backgroundColor: colors.background }]} edges={['left', 'right']}>
       <ScrollView
         contentInsetAdjustmentBehavior="automatic"
+        automaticallyAdjustKeyboardInsets
+        keyboardDismissMode="interactive"
+        keyboardShouldPersistTaps="handled"
         contentContainerStyle={[styles.scrollContent, { paddingHorizontal: spacing.base }]}
       >
         {/* ScanFlow Pro Banner */}
@@ -415,6 +420,14 @@ export default function SettingsScreen() {
               {t.settings.developerName}
             </Text>
           </View>
+          <TouchableOpacity
+            onPress={() => setWhatsNewVisible(true)}
+            style={[styles.linkRow, styles.rowDivided, { borderTopColor: colors.borderLight }]}
+            accessibilityRole="button"
+          >
+            <Text style={[typography.body, { color: colors.textPrimary }]}>{t.settings.whatsNew}</Text>
+            <Icon name="chevron.right" size={16} color={colors.textMuted} />
+          </TouchableOpacity>
           {(
             [
               ['privacy', t.settings.privacyPolicy],
@@ -453,6 +466,12 @@ export default function SettingsScreen() {
         visible={legalModal.visible}
         type={legalModal.type}
         onClose={() => setLegalModal((prev) => ({ ...prev, visible: false }))}
+      />
+
+      <OnboardingModal
+        visible={whatsNewVisible}
+        mode="whats_new"
+        onClose={() => setWhatsNewVisible(false)}
       />
     </SafeAreaView>
   );

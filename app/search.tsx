@@ -504,12 +504,14 @@ const styles = StyleSheet.create({
   },
   recentHeader: {
     flexDirection: 'row',
+    flexWrap: 'wrap',
     alignItems: 'center',
     justifyContent: 'space-between',
+    gap: 8,
     marginBottom: 8,
   },
   clearHistoryButton: {
-    minHeight: 32,
+    minHeight: 44,
     justifyContent: 'center',
   },
   recentChips: {
