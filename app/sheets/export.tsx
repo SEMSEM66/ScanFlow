@@ -6,6 +6,7 @@ import { useTranslation } from '../../src/i18n';
 import { documentRepository, exportService, ocrService } from '../../src/services';
 import { useTheme } from '../../src/theme';
 import type { Document, DocumentPage, ExportDpi, ExportFormat, ExportQuality } from '../../src/types';
+import type { MailSizePreset } from '../../src/imaging/pdf';
 
 /** Generates a file while the native sheet remains visible, then presents iOS sharing above it. */
 export default function ExportSheet() {
@@ -19,51 +20,83 @@ export default function ExportSheet() {
   const [progress, setProgress] = useState<{ current: number; total: number } | null>(null);
   const running = useRef(false);
   const mounted = useRef(true);
+
   useLayoutEffect(() => { navigation.setOptions({ gestureEnabled: !busy }); }, [busy, navigation]);
+
   useEffect(() => {
     mounted.current = true;
     (async () => {
       try {
         const result = await documentRepository.getById(documentId);
         if (!mounted.current) return;
-        if (!result || result.pages.length === 0) { Alert.alert(t.common.error, t.common.notFound); router.back(); return; }
+        if (!result || result.pages.length === 0) {
+          Alert.alert(
+            t.common.error,
+            t.common.notFound,
+            [{ text: t.common.ok, onPress: () => { if (mounted.current) router.back(); } }],
+            { cancelable: false }
+          );
+          return;
+        }
         setData(result);
       } catch (error) {
         console.error('[ExportSheet] load failed:', error);
-        if (mounted.current) { Alert.alert(t.common.error, t.export.failed); router.back(); }
+        if (mounted.current) {
+          Alert.alert(
+            t.common.error,
+            t.export.failed,
+            [{ text: t.common.ok, onPress: () => { if (mounted.current) router.back(); } }],
+            { cancelable: false }
+          );
+        }
       }
     })();
     return () => { mounted.current = false; };
   }, [documentId, router, t]);
+
   const share = async (
     format: ExportFormat,
     quality: ExportQuality,
     dpi: ExportDpi,
     watermark?: string,
-    password?: string
+    password?: string,
+    fileName?: string,
+    pageIndices?: number[],
+    mailPreset?: MailSizePreset
   ) => {
     if (!data || running.current) return;
     running.current = true;
     setBusy(true);
-    setProgress({ current: 0, total: format === 'jpg' ? 1 : data.pages.length });
-    const onProgress = (current: number, total: number) => { if (mounted.current) setProgress({ current, total }); };
+
+    const pagesToExport =
+      pageIndices && pageIndices.length > 0
+        ? pageIndices.map((i) => data.pages[i]).filter(Boolean)
+        : data.pages;
+    const exportTitle = fileName?.trim() || data.document.title;
+    const isMultiJpg = format === 'jpg' && pagesToExport.length > 1;
+
+    setProgress({ current: 0, total: pagesToExport.length });
+    const onProgress = (current: number, total: number) => {
+      if (mounted.current) setProgress({ current, total });
+    };
+
     let uri: string;
     const resumeOcr = ocrService.hold();
     try {
-      const index = Math.max(0, Math.min(data.pages.length - 1, Number(pageIndex) || 0));
       if (format === 'pdf') {
-        uri = await exportService.generatePdf(data.document.title, data.pages, {
+        uri = await exportService.generatePdf(exportTitle, pagesToExport, {
           dpi,
           quality,
           watermark,
           password,
           onProgress,
+          mailPreset,
           textForPage: (page) => ocrService.linesForExport(page),
         });
       } else if (format === 'docx') {
         uri = await exportService.generateDocx(
-          data.document.title,
-          data.pages,
+          exportTitle,
+          pagesToExport,
           {
             dpi,
             quality,
@@ -72,8 +105,16 @@ export default function ExportSheet() {
           },
           t.export.docxEmptyPageNote
         );
+      } else if (isMultiJpg) {
+        uri = await exportService.generateMultiJpgZip(exportTitle, pagesToExport, {
+          dpi,
+          quality,
+          onProgress,
+        });
       } else {
-        uri = await exportService.generateJpg(data.document.title, data.pages[index], index, {
+        const singlePage = pagesToExport[0] ?? data.pages[0];
+        const singleIdx = singlePage.pageNumber - 1;
+        uri = await exportService.generateJpg(exportTitle, singlePage, singleIdx, {
           dpi,
           quality,
           onProgress,
@@ -82,24 +123,43 @@ export default function ExportSheet() {
     } catch (error) {
       console.error('[ExportSheet] export failed:', error);
       running.current = false;
-      if (mounted.current) { setBusy(false); setProgress(null); Alert.alert(t.common.error, t.export.failed); }
+      if (mounted.current) {
+        setBusy(false);
+        setProgress(null);
+        Alert.alert(t.common.error, t.export.failed);
+      }
       return;
-    } finally { resumeOcr(); }
+    } finally {
+      resumeOcr();
+    }
+
     try {
-      if (!mounted.current) { await exportService.discardExport(uri); return; }
-      await exportService.shareDocument(uri, format, t.export.shareTitle);
+      if (!mounted.current) {
+        await exportService.discardExport(uri);
+        return;
+      }
+      const shareFormat = isMultiJpg ? 'zip' : format;
+      await exportService.shareDocument(uri, shareFormat, t.export.shareTitle);
       if (mounted.current) router.back();
     } catch (error) {
       console.error('[ExportSheet] sharing failed:', error);
       if (mounted.current) Alert.alert(t.common.error, t.export.failed);
     } finally {
       running.current = false;
-      if (mounted.current) { setBusy(false); setProgress(null); }
+      if (mounted.current) {
+        setBusy(false);
+        setProgress(null);
+      }
     }
   };
+
   if (!data) return <View style={styles.loading}><ActivityIndicator color={colors.primary} /></View>;
+
   return (
-    <ScrollView contentInsetAdjustmentBehavior="automatic">
+    <ScrollView
+      contentInsetAdjustmentBehavior="automatic"
+      automaticallyAdjustKeyboardInsets={true}
+    >
       <View style={styles.header}>
         <TouchableOpacity onPress={() => router.back()} disabled={busy} style={styles.headerButton}>
           <Text numberOfLines={1} maxFontSizeMultiplier={1.3} style={[typography.body, { color: colors.primary, opacity: busy ? 0.4 : 1 }]}>{t.common.cancel}</Text>
@@ -107,7 +167,15 @@ export default function ExportSheet() {
         <Text numberOfLines={1} style={[typography.headline, styles.headerTitle, { color: colors.textPrimary }]}>{t.export.title}</Text>
         <View style={styles.headerButton} />
       </View>
-      <ExportModal documentTitle={data.document.title} pageCount={data.pages.length} onShare={share} isGenerating={busy} progress={progress} />
+      <ExportModal
+        documentTitle={data.document.title}
+        pageCount={data.pages.length}
+        currentPageIndex={Number(pageIndex) || 0}
+        pageFilters={data.pages.map((p) => p.filter)}
+        onShare={share}
+        isGenerating={busy}
+        progress={progress}
+      />
     </ScrollView>
   );
 }

@@ -1,6 +1,12 @@
 /// <reference types="node" />
 import { describe, expect, it } from '@jest/globals';
-import { PDFDocument, StandardFonts } from 'pdf-lib';
+import { PDFContext, PDFDict, PDFDocument, PDFRawStream, StandardFonts } from 'pdf-lib';
+import {
+  parseToUnicodeCMap,
+  safeDecodePDFRawStream,
+  MAX_CMAP_ENTRIES,
+  MAX_DECOMPRESSED_STREAM_BYTES,
+} from '../src/docx/pdfTextExtractor';
 import {
   base64ToUint8,
   buildDocx,
@@ -237,5 +243,74 @@ describe('Pure-TS PDF text extractor & PDF-to-Word round-trip (src/docx/pdfTextE
     const docxXml = readZipEntries(docxBytes).get('word/document.xml')!;
     expect(docxXml).toContain('Rechnung Nr. 2026-42');
     expect(docxXml).toContain('Betrag: 120 € inklusive MwSt.');
+  });
+
+  it('parses ToUnicode CMaps with multi-unit UTF-16BE ligatures without RangeError (regression test for <00660069>)', () => {
+    // Regression test: <0001> <0001> <00660069> threw RangeError: Invalid code point 6684777 in String.fromCodePoint
+    const cmapText = `
+/CIDInit /ProcSet findresource begin
+12 dict begin
+begincmap
+/CIDSystemInfo << /Registry (Adobe) /Ordering (UCS) /Supplement 0 >> def
+/CMapName /Custom-ToUnicode def
+/CMapType 2 def
+1 begincodespacerange
+<0000> <FFFF>
+endcodespacerange
+1 beginbfrange
+<0001> <0002> <00660069>
+endbfrange
+endcmap
+CMapName currentdict /CMap defineresource pop
+end
+end
+`;
+    const decoder = parseToUnicodeCMap(cmapText);
+    expect(decoder.cmap).not.toBeNull();
+    expect(decoder.cmap?.get(1)).toBe('fi');
+    expect(decoder.cmap?.get(2)).toBe('fj');
+  });
+
+  it('supports ToUnicode CMap array ranges <lo> <hi> [<d1> <d2>] and caps entries at <= 4096', () => {
+    const cmapText = `
+1 begincodespacerange
+<0000> <FFFF>
+endcodespacerange
+1 beginbfrange
+<0010> <0012> [ <0041> <0042> <0043> ]
+endbfrange
+`;
+    const decoder = parseToUnicodeCMap(cmapText);
+    expect(decoder.cmap?.get(0x10)).toBe('A');
+    expect(decoder.cmap?.get(0x11)).toBe('B');
+    expect(decoder.cmap?.get(0x12)).toBe('C');
+
+    // Test CMap entry cap:
+    let hugeCmap = '1 begincodespacerange\n<0000> <FFFF>\nendcodespacerange\n';
+    hugeCmap += 'beginbfchar\n';
+    for (let i = 0; i < 5000; i++) {
+      const hex = i.toString(16).padStart(4, '0');
+      hugeCmap += `<${hex}> <0041>\n`;
+    }
+    hugeCmap += 'endbfchar\n';
+
+    const cappedDecoder = parseToUnicodeCMap(hugeCmap);
+    expect(cappedDecoder.cmap?.size).toBe(MAX_CMAP_ENTRIES);
+  });
+
+  it('enforces decompressed byte cap on safeDecodePDFRawStream (SEC-4)', () => {
+    const context = PDFContext.create();
+    const dict = PDFDict.withContext(context);
+    // 100 bytes stream
+    const smallData = new Uint8Array(100).fill(0x41);
+    const rawStream = PDFRawStream.of(dict, smallData);
+
+    const decoded = safeDecodePDFRawStream(rawStream, 1024);
+    expect(decoded.byteLength).toBe(100);
+
+    // Should throw if stream exceeds maxBytes cap
+    expect(() => {
+      safeDecodePDFRawStream(rawStream, 50);
+    }).toThrow(/exceeds limit of 50 bytes/);
   });
 });

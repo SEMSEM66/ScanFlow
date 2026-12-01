@@ -1,7 +1,7 @@
 /// <reference types="node" />
 import { beforeAll, describe, expect, it } from '@jest/globals';
 import { PDFArray, PDFDocument, PDFName, PDFNumber, PDFRawStream, PDFRef, decodePDFRawStream } from 'pdf-lib';
-import { buildPdf, estimatePdfKb, PDF_PRODUCER } from '../src/imaging/pdf';
+import { buildPdf, estimatePdfKb, parsePageRange, planMailBudget, PDF_PRODUCER } from '../src/imaging/pdf';
 import { A4_PT, LETTER_PT, pagePixelSize } from '../src/imaging/pageFormat';
 import { PageRenderer } from '../src/imaging/renderer';
 import { loadHeadlessSkia } from './helpers/skia';
@@ -106,5 +106,45 @@ describe('PDF export (pdf-lib)', () => {
     expect(estimatePdfKb(2, 150, 'medium')).toBeGreaterThan(estimatePdfKb(1, 150, 'medium'));
     expect(estimatePdfKb(1, 300, 'medium')).toBeGreaterThan(estimatePdfKb(1, 200, 'medium'));
     expect(estimatePdfKb(1, 200, 'high')).toBeGreaterThan(estimatePdfKb(1, 200, 'low'));
+  });
+
+  it('filter-aware size estimate accounts for B&W compression savings', () => {
+    const colorKb = estimatePdfKb(2, 200, 'medium', ['auto', 'auto']);
+    const bwKb = estimatePdfKb(2, 200, 'medium', ['blackAndWhite', 'blackAndWhite']);
+    expect(bwKb).toBeLessThan(colorKb * 0.5);
+  });
+
+  it('parses 1-based page ranges safely into 0-based indices and protects against DoS', () => {
+    expect(parsePageRange('1-3, 5', 5)).toEqual([0, 1, 2, 4]);
+    expect(parsePageRange(' 2, 4-5 ', 10)).toEqual([1, 3, 4]);
+    expect(parsePageRange('1', 5)).toEqual([0]);
+    expect(parsePageRange('2, 2, 2', 5)).toEqual([1]); // deduplicated
+
+    // Clamps against pageCount before looping (DoS protection against "1-999999")
+    const clamped = parsePageRange('1-999999', 4);
+    expect(clamped).toEqual([0, 1, 2, 3]);
+
+    // Invalid formats return null
+    expect(parsePageRange('', 5)).toBeNull();
+    expect(parsePageRange('   ', 5)).toBeNull();
+    expect(parsePageRange('abc', 5)).toBeNull();
+    expect(parsePageRange('5-2', 5)).toBeNull();
+    expect(parsePageRange('10-20', 5)).toBeNull();
+    expect(parsePageRange('0', 5)).toBeNull();
+    expect(parsePageRange('1, -3', 5)).toBeNull();
+  });
+
+  it('plans mail size budget with overhead reservations and readability floor', () => {
+    const plan2Mb = planMailBudget(5, 2 * 1024 * 1024, { hasTextLayer: true, hasPassword: true });
+    expect(plan2Mb.pdfOverheadBytes).toBe(16 * 1024);
+    expect(plan2Mb.textLayerOverheadBytes).toBe(5 * 25 * 1024);
+    expect(plan2Mb.encryptionOverheadBytes).toBe(Math.round(2 * 1024 * 1024 * 0.06));
+    expect(plan2Mb.imageBudgetBytes).toBeLessThan(2 * 1024 * 1024);
+    expect(plan2Mb.plannedDpi).toBeGreaterThanOrEqual(72);
+    expect(plan2Mb.plannedQuality).toBeGreaterThanOrEqual(38);
+
+    const plan10Mb = planMailBudget(2, 10 * 1024 * 1024, { hasTextLayer: false, hasPassword: false });
+    expect(plan10Mb.plannedDpi).toBe(200);
+    expect(plan10Mb.plannedQuality).toBe(80);
   });
 });

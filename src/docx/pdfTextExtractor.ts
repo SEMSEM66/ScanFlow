@@ -62,12 +62,30 @@ function decodeWinAnsiByte(b: number): string {
 
 type FontCMap = Map<number, string>;
 
-interface FontDecoder {
+export const MAX_CMAP_ENTRIES = 4096;
+export const MAX_DECOMPRESSED_STREAM_BYTES = 16 * 1024 * 1024; // 16 MB decompressed cap (SEC-4)
+
+/**
+ * Decompresses a PDFRawStream enforcing a maximum decompressed byte limit
+ * against zip/flate bombs (SEC-4).
+ */
+export function safeDecodePDFRawStream(
+  stream: PDFRawStream,
+  maxBytes: number = MAX_DECOMPRESSED_STREAM_BYTES
+): Uint8Array {
+  const decoded = decodePDFRawStream(stream).decode();
+  if (decoded.byteLength > maxBytes) {
+    throw new Error(`Decompressed stream size (${decoded.byteLength} bytes) exceeds limit of ${maxBytes} bytes`);
+  }
+  return decoded;
+}
+
+export interface FontDecoder {
   cmap: FontCMap | null;
   twoByte: boolean;
 }
 
-function parseToUnicodeCMap(cmapText: string): FontDecoder {
+export function parseToUnicodeCMap(cmapText: string): FontDecoder {
   const cmap: FontCMap = new Map();
   let twoByte = false;
 
@@ -77,12 +95,15 @@ function parseToUnicodeCMap(cmapText: string): FontDecoder {
   }
 
   const decodeHexUtf16 = (hex: string): string => {
-    if (hex.length <= 2) {
-      return String.fromCodePoint(parseInt(hex, 16));
+    const clean = hex.replace(/\s+/g, '');
+    if (clean.length <= 2) {
+      const cp = parseInt(clean, 16);
+      return Number.isFinite(cp) ? String.fromCodePoint(cp) : '';
     }
+    const padded = clean.length % 2 === 1 ? `0${clean}` : clean;
     let out = '';
-    for (let i = 0; i + 3 < hex.length; i += 4) {
-      const unit = parseInt(hex.slice(i, i + 4), 16);
+    for (let i = 0; i + 3 < padded.length; i += 4) {
+      const unit = parseInt(padded.slice(i, i + 4), 16);
       if (Number.isFinite(unit)) out += String.fromCharCode(unit);
     }
     return out;
@@ -93,6 +114,7 @@ function parseToUnicodeCMap(cmapText: string): FontDecoder {
   for (const block of bfCharBlocks) {
     const pairs = block[1].matchAll(/<([0-9A-Fa-f]+)>\s*<([0-9A-Fa-f]+)>/g);
     for (const pair of pairs) {
+      if (cmap.size >= MAX_CMAP_ENTRIES) break;
       if (pair[1].length >= 4) twoByte = true;
       const code = parseInt(pair[1], 16);
       const str = decodeHexUtf16(pair[2]);
@@ -101,18 +123,62 @@ function parseToUnicodeCMap(cmapText: string): FontDecoder {
   }
 
   // Parse beginbfrange ... endbfrange
+  // Supports both:
+  // 1. <srcLo> <srcHi> [ <dst1> <dst2> ... ] (array form)
+  // 2. <srcLo> <srcHi> <dstStart> (consecutive form, supporting multi-unit hex without RangeError)
   const bfRangeBlocks = cmapText.matchAll(/beginbfrange([\s\S]*?)endbfrange/g);
   for (const block of bfRangeBlocks) {
-    const ranges = block[1].matchAll(/<([0-9A-Fa-f]+)>\s*<([0-9A-Fa-f]+)>\s*<([0-9A-Fa-f]+)>/g);
+    const ranges = block[1].matchAll(
+      /<([0-9A-Fa-f]+)>\s*<([0-9A-Fa-f]+)>\s*(?:\[([\s\S]*?)\]|<([0-9A-Fa-f]+)>)/g
+    );
     for (const r of ranges) {
-      if (r[1].length >= 4) twoByte = true;
-      const start = parseInt(r[1], 16);
-      const end = parseInt(r[2], 16);
-      const dstStart = parseInt(r[3], 16);
-      if (!Number.isFinite(start) || !Number.isFinite(end) || !Number.isFinite(dstStart)) continue;
+      if (cmap.size >= MAX_CMAP_ENTRIES) break;
+      const startHex = r[1];
+      const endHex = r[2];
+      const arrayContent = r[3];
+      const directHex = r[4];
+
+      if (startHex.length >= 4) twoByte = true;
+      const start = parseInt(startHex, 16);
+      const end = parseInt(endHex, 16);
+      if (!Number.isFinite(start) || !Number.isFinite(end) || end < start) continue;
       const count = Math.min(256, end - start + 1);
-      for (let i = 0; i < count; i++) {
-        cmap.set(start + i, String.fromCodePoint(dstStart + i));
+
+      if (arrayContent !== undefined) {
+        // Array of destination strings: <d1> <d2> ...
+        const dstMatches = arrayContent.matchAll(/<([0-9A-Fa-f]+)>/g);
+        let i = 0;
+        for (const dm of dstMatches) {
+          if (i >= count || cmap.size >= MAX_CMAP_ENTRIES) break;
+          const str = decodeHexUtf16(dm[1]);
+          cmap.set(start + i, str);
+          i++;
+        }
+      } else if (directHex !== undefined) {
+        // Direct start code or multi-unit hex
+        if (directHex.length <= 4) {
+          const dstStart = parseInt(directHex, 16);
+          if (Number.isFinite(dstStart)) {
+            for (let i = 0; i < count; i++) {
+              if (cmap.size >= MAX_CMAP_ENTRIES) break;
+              cmap.set(start + i, String.fromCodePoint(dstStart + i));
+            }
+          }
+        } else {
+          // Multi-unit UTF-16BE hex ligature or string, e.g. <00660069> ('fi')
+          const units: number[] = [];
+          for (let j = 0; j + 3 < directHex.length; j += 4) {
+            units.push(parseInt(directHex.slice(j, j + 4), 16));
+          }
+          for (let i = 0; i < count; i++) {
+            if (cmap.size >= MAX_CMAP_ENTRIES) break;
+            const currUnits = [...units];
+            if (currUnits.length > 0) {
+              currUnits[currUnits.length - 1] = (currUnits[currUnits.length - 1] + i) & 0xffff;
+            }
+            cmap.set(start + i, String.fromCharCode(...currUnits));
+          }
+        }
       }
     }
   }
@@ -137,7 +203,7 @@ function extractPageFontDecoders(page: PDFPage): Map<string, FontDecoder> {
       const toUnicodeStream = toUnicodeRef ? page.doc.context.lookup(toUnicodeRef) : undefined;
       if (toUnicodeStream instanceof PDFRawStream) {
         try {
-          const decoded = decodePDFRawStream(toUnicodeStream).decode();
+          const decoded = safeDecodePDFRawStream(toUnicodeStream);
           let text = '';
           for (let i = 0; i < decoded.length; i++) {
             text += String.fromCharCode(decoded[i]);
@@ -642,7 +708,7 @@ function readPageContentString(page: PDFPage): string {
   for (const s of streams) {
     if (s instanceof PDFRawStream) {
       try {
-        const bytes = decodePDFRawStream(s).decode();
+        const bytes = safeDecodePDFRawStream(s);
         let str = '';
         const chunk = 8192;
         for (let i = 0; i < bytes.length; i += chunk) {

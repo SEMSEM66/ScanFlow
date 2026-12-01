@@ -5,7 +5,15 @@ import { ScanFlowOcr } from '../../modules/scanflow-ocr';
 import { deduplicateFileNames, sanitizeFileName } from '../db/documentOperations';
 import { base64ToUint8, buildDocxBase64, buildZip, uint8ToBase64, type DocxPageInput, type ZipEntryInput } from '../docx';
 import { isUnlocked } from '../entitlements';
-import { buildPdf, estimatePdfKb, ESTIMATED_PAGE_KB } from '../imaging/pdf';
+import {
+  buildPdf,
+  estimatePdfKb,
+  ESTIMATED_PAGE_KB,
+  MAIL_SIZE_LIMITS,
+  planMailBudget,
+  type MailSizePreset,
+} from '../imaging/pdf';
+import { sanitizeWinAnsi } from '../ocr/pdfTextLayer';
 import type { OcrLine } from '../ocr/types';
 import type { DocumentPage, ExportDpi, ExportFormat, ExportQuality } from '../types';
 import { imagePipeline } from './ImagePipelineService';
@@ -26,6 +34,10 @@ export interface ExportOptions {
    */
   textForPage?: (page: DocumentPage, index: number) => Promise<OcrLine[] | null>;
   onProgress?: (done: number, total: number) => void;
+  /** Optional mail size limit preset ('2mb', '5mb', '10mb'). */
+  mailPreset?: MailSizePreset;
+  /** Custom maximum byte cap for budget planning. */
+  maxBytes?: number;
 }
 
 /**
@@ -39,11 +51,6 @@ export function exportFolderOf(uri: string, exportDir: string): string | null {
   if (rest.length === 0) return null;
   const slash = rest.indexOf('/');
   return slash > 0 ? `${exportDir}${rest.slice(0, slash + 1)}` : uri;
-}
-
-/** pdf-lib's standard fonts are WinAnsi only → drop other characters. */
-function winAnsi(text: string): string {
-  return text.replace(/[^\u0020-\u007e\u00a0-\u00ff]/g, '');
 }
 
 export class ExportService {
@@ -110,16 +117,40 @@ export class ExportService {
   }
 
   private async renderPdfBase64(title: string, pages: DocumentPage[], opts: ExportOptions): Promise<string> {
+    const budgetLimit = opts.maxBytes ?? (opts.mailPreset && opts.mailPreset !== 'none' ? MAIL_SIZE_LIMITS[opts.mailPreset] : undefined);
+    const plan = budgetLimit
+      ? planMailBudget(pages.length, budgetLimit, {
+          hasTextLayer: !!opts.textForPage,
+          hasPassword: !!opts.password,
+        })
+      : null;
+
+    let usedImageBytes = 0;
     const doc = await buildPdf(
       pages.length,
       async (i) => {
         const text = await this.pageText(pages[i], i, opts);
-        const r = await imagePipeline.renderForExport(pages[i], opts.dpi, opts.quality);
+        let r;
+        if (plan) {
+          const remainingPages = pages.length - i;
+          const overhead =
+            plan.pdfOverheadBytes +
+            plan.encryptionOverheadBytes +
+            plan.textLayerOverheadBytes;
+          const dynamicBudget = Math.max(
+            30 * 1024,
+            Math.floor((plan.maxBytes * 0.95 - overhead - usedImageBytes) / remainingPages)
+          );
+          r = await imagePipeline.renderForExportBudget(pages[i], dynamicBudget, plan.plannedDpi, plan.plannedQuality);
+          usedImageBytes += Math.round((r.base64.length * 3) / 4);
+        } else {
+          r = await imagePipeline.renderForExport(pages[i], opts.dpi, opts.quality);
+        }
         return { jpeg: r.base64, widthPt: r.widthPt, heightPt: r.heightPt, text };
       },
       {
         title,
-        watermark: opts.watermark ? winAnsi(opts.watermark) || undefined : undefined,
+        watermark: opts.watermark ? sanitizeWinAnsi(opts.watermark) || undefined : undefined,
         onProgress: opts.onProgress,
       }
     );
@@ -207,7 +238,12 @@ img { width: 100%; height: 100%; object-fit: fill; display: block; }
 </style></head><body>${parts.join('')}</body></html>`;
     const { uri } = await Print.printToFileAsync({ html, width: size.widthPt, height: size.heightPt });
     const target = overrideTarget ?? `${dir}${sanitizeFileName(title)}.pdf`;
-    await FileSystem.moveAsync({ from: uri, to: target });
+    try {
+      await FileSystem.moveAsync({ from: uri, to: target });
+    } catch (err) {
+      await FileSystem.deleteAsync(uri, { idempotent: true }).catch(() => {});
+      throw err;
+    }
     return target;
   }
 
@@ -218,6 +254,28 @@ img { width: 100%; height: 100%; object-fit: fill; display: block; }
     const target = `${dir}${sanitizeFileName(title)}${pageIndex > 0 ? `-${pageIndex + 1}` : ''}.jpg`;
     await FileSystem.writeAsStringAsync(target, r.base64, { encoding: FileSystem.EncodingType.Base64 });
     opts.onProgress?.(1, 1);
+    return target;
+  }
+
+  /** Renders multiple pages as JPGs and packages them into a ZIP archive. */
+  async generateMultiJpgZip(title: string, pages: DocumentPage[], opts: ExportOptions): Promise<string> {
+    const dir = await this.freshExportDir();
+    const zipEntries: ZipEntryInput[] = [];
+    const padLen = Math.max(2, String(pages.length).length);
+    for (let i = 0; i < pages.length; i++) {
+      opts.onProgress?.(i + 1, pages.length);
+      const r = await imagePipeline.renderForExport(pages[i], opts.dpi, opts.quality);
+      const pageNumStr = String(i + 1).padStart(padLen, '0');
+      zipEntries.push({
+        name: `${sanitizeFileName(title)}-${pageNumStr}.jpg`,
+        data: base64ToUint8(r.base64),
+      });
+    }
+    const zipBytes = buildZip(zipEntries);
+    const target = `${dir}${sanitizeFileName(title)}.zip`;
+    await FileSystem.writeAsStringAsync(target, uint8ToBase64(zipBytes), {
+      encoding: FileSystem.EncodingType.Base64,
+    });
     return target;
   }
 
@@ -313,11 +371,28 @@ img { width: 100%; height: 100%; object-fit: fill; display: block; }
   }
 
   /** Estimated size (rough, from measured JPEG sizes per page). */
-  estimateBytes(pageCount: number, format: ExportFormat, dpi: ExportDpi, quality: ExportQuality): number {
+  estimateBytes(
+    pageCount: number,
+    format: ExportFormat | 'zip',
+    dpi: ExportDpi,
+    quality: ExportQuality,
+    mailPreset?: MailSizePreset,
+    pageFilters?: (string | undefined)[]
+  ): number {
+    if (mailPreset && mailPreset !== 'none') {
+      return Math.min(
+        MAIL_SIZE_LIMITS[mailPreset],
+        estimatePdfKb(pageCount, dpi, quality, pageFilters) * 1024
+      );
+    }
     if (format === 'docx') {
       return Math.max(12, pageCount * 6) * 1024;
     }
-    const kb = format === 'pdf' ? estimatePdfKb(pageCount, dpi, quality) : (ESTIMATED_PAGE_KB[dpi] ?? ESTIMATED_PAGE_KB[200])[quality];
+    if (format === 'jpg') {
+      const kb = (ESTIMATED_PAGE_KB[dpi] ?? ESTIMATED_PAGE_KB[200])[quality];
+      return pageCount > 1 ? Math.round(pageCount * kb * 1024) : Math.round(kb * 1024);
+    }
+    const kb = estimatePdfKb(pageCount, dpi, quality, pageFilters);
     return kb * 1024;
   }
 

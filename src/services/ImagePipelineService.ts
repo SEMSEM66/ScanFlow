@@ -1,4 +1,3 @@
-import { Skia } from '@shopify/react-native-skia';
 import type { SkImage } from '@shopify/react-native-skia';
 import { ImageManipulator, SaveFormat } from 'expo-image-manipulator';
 import {
@@ -16,9 +15,15 @@ import {
   type Quad,
   type RenderOptions,
   type RenderState,
+  type SkiaApi,
 } from '../imaging';
 import type { DocumentPage, ExportQuality } from '../types';
 import { storageService } from './StorageService';
+
+function getDefaultSkia(): SkiaApi {
+  // eslint-disable-next-line @typescript-eslint/no-require-imports
+  return require('@shopify/react-native-skia').Skia;
+}
 
 /**
  * Bridge between the pure imaging pipeline (src/imaging) and the app:
@@ -81,15 +86,28 @@ export function renderStateOf(p: PageLike): RenderState {
   };
 }
 
-class ImagePipelineService {
+export class ImagePipelineService {
+  private skiaApi: SkiaApi | null = null;
   private renderer: PageRenderer | null = null;
   private queue: Promise<unknown> = Promise.resolve();
   /** Small LRU of decoded proxies (key = uri). */
   private decoded = new Map<string, SkImage>();
   private thumbCache = new Map<string, string>();
 
+  constructor(skia?: SkiaApi) {
+    if (skia) {
+      this.skiaApi = skia;
+      this.renderer = new PageRenderer(skia);
+    }
+  }
+
+  private get skia(): SkiaApi {
+    if (!this.skiaApi) this.skiaApi = getDefaultSkia();
+    return this.skiaApi;
+  }
+
   private get r(): PageRenderer {
-    if (!this.renderer) this.renderer = new PageRenderer(Skia);
+    if (!this.renderer) this.renderer = new PageRenderer(this.skia);
     return this.renderer;
   }
 
@@ -173,25 +191,26 @@ class ImagePipelineService {
   }
 
   /**
-   * Pages from schema v1 have no proxy and may still carry EXIF orientation:
-   * re-encode them once (upright, no metadata) and create the proxy.
+   * Pages from schema v1 or restored backups may have no proxy:
+   * create the proxy file directly from originalUri without re-encoding originalUri,
+   * preserving originalUri and its ocrKey.
    */
   ensureProxy(page: Pick<DocumentPage, 'originalUri' | 'proxyUri'>): Promise<{ originalUri: string; proxyUri: string; changed: boolean }> {
     return this.enqueue(async () => {
       if (page.proxyUri && (await storageService.exists(page.proxyUri))) {
         return { originalUri: page.originalUri, proxyUri: page.proxyUri, changed: false };
       }
-      const ctx = ImageManipulator.manipulate(page.originalUri, {
-        maxWidth: ORIGINAL_MAX_LONG_SIDE,
-        maxHeight: ORIGINAL_MAX_LONG_SIDE,
-      });
-      const ref = await ctx.renderAsync();
-      const baked = await ref.saveAsync({ compress: 0.95, format: SaveFormat.JPEG });
-      ref.release?.();
-      ctx.release?.();
-      const originalUri = await storageService.moveInto(baked.uri, 'orig');
-      const proxyUri = await this.makeProxy(originalUri, baked.width, baked.height);
-      return { originalUri, proxyUri, changed: true };
+      const img = await this.decodeFile(page.originalUri, false);
+      let width: number;
+      let height: number;
+      try {
+        width = img.width();
+        height = img.height();
+      } finally {
+        if (!this.decoded.has(page.originalUri)) img.dispose?.();
+      }
+      const proxyUri = await this.makeProxy(page.originalUri, width, height);
+      return { originalUri: page.originalUri, proxyUri, changed: proxyUri !== page.proxyUri };
     });
   }
 
@@ -295,6 +314,81 @@ class ImagePipelineService {
   }
 
   /**
+   * Mail-size budget render: decodes the original file strictly ONCE,
+   * renders at the planned DPI, and downscales/compresses with GPU shaders
+   * to fit targetBytes, staying above the readability floor (72 dpi, q = 0.38).
+   */
+  renderForExportBudget(
+    page: PageLike,
+    targetBytes: number,
+    initialDpi: number = 200,
+    initialQuality: number = 75
+  ): Promise<RenderedPage> {
+    return this.enqueue(async () => {
+      const src = await this.decodeFile(page.originalUri, false);
+      let resImg: SkImage | null = null;
+      let curImg: SkImage | null = null;
+      try {
+        let currentDpi = Math.max(72, initialDpi);
+        const res = this.r.render(src, this.options(page, currentDpi));
+        resImg = res.image;
+        curImg = res.image;
+        let curW = res.widthPx;
+        let curH = res.heightPx;
+        let quality = Math.max(38, Math.min(95, Math.round(initialQuality)));
+        let base64 = this.r.encodeJpeg(curImg, quality);
+        let byteLen = Math.round((base64.length * 3) / 4);
+
+        // Step down quality first if needed
+        while (byteLen > targetBytes && quality > 38) {
+          quality = Math.max(38, Math.round(quality * 0.8));
+          base64 = this.r.encodeJpeg(curImg, quality);
+          byteLen = Math.round((base64.length * 3) / 4);
+        }
+
+        // If still exceeding targetBytes and currentDpi > 72, GPU-downscale image without re-decoding original
+        while (byteLen > targetBytes && currentDpi > 72) {
+          const nextDpi = Math.max(72, Math.round(currentDpi * 0.75));
+          if (nextDpi >= currentDpi) break;
+          currentDpi = nextDpi;
+          const maxLong = Math.max(
+            72,
+            Math.round(Math.max(res.page.widthPt, res.page.heightPt) * (currentDpi / 72))
+          );
+          const scaled = this.r.downscale(curImg, maxLong);
+          if (curImg !== resImg) curImg.dispose?.();
+          curImg = scaled;
+          curW = curImg.width();
+          curH = curImg.height();
+
+          quality = Math.max(38, Math.min(75, Math.round(initialQuality)));
+          base64 = this.r.encodeJpeg(curImg, quality);
+          byteLen = Math.round((base64.length * 3) / 4);
+
+          while (byteLen > targetBytes && quality > 38) {
+            quality = Math.max(38, Math.round(quality * 0.8));
+            base64 = this.r.encodeJpeg(curImg, quality);
+            byteLen = Math.round((base64.length * 3) / 4);
+          }
+        }
+
+        return {
+          base64,
+          widthPt: res.page.widthPt,
+          heightPt: res.page.heightPt,
+          widthPx: curW,
+          heightPx: curH,
+          dpi: currentDpi,
+        };
+      } finally {
+        if (curImg && curImg !== resImg) curImg.dispose?.();
+        resImg?.dispose?.();
+        if (!this.decoded.has(page.originalUri)) src.dispose?.();
+      }
+    });
+  }
+
+  /**
    * Page image for text recognition: same geometry as the export (crop,
    * perspective, rotation, page format) from the original, but without filter
    * and adjustments, written to a temporary file (delete it after use).
@@ -343,7 +437,7 @@ class ImagePipelineService {
         backImg = await this.decodeFile(backUri, false);
         await yieldToUi();
         const { image } = composeIdCardA4(
-          Skia,
+          this.skia,
           this.r,
           { image: frontImg, corners: frontCorners },
           { image: backImg, corners: backCorners },
