@@ -22,14 +22,14 @@ Grouped by feature. Per item:
   - Result: `UNVERIFIED (needs iPhone)`
 - [ ] **2. Eigentümer-Prüfung bei sensiblen Einstellungen**
   - Where: Expo Go oder IPA
-  - Steps: App-Sperre aktivieren. In `"Einstellungen"` versuchen, das Sperr-Zeitlimit zu erhöhen, `"Vorschau ausblenden"` / `"Screenshot-Schutz"` auszuschalten oder `"Backup erstellen"` / `"Backup wiederherstellen"` zu tippen.
+  - Steps: App-Sperre aktivieren. In `"Einstellungen"` versuchen, das Sperr-Zeitlimit zu erhöhen, `"App-Vorschau verbergen"` / `"Screenshot-Schutz"` auszuschalten oder `"Backup erstellen"` / `"Backup wiederherstellen"` zu tippen.
   - Expected: Vor jeder dieser Änderungen fragt ScanFlow nach Face ID / Touch ID oder dem ScanFlow-PIN. Im Release-Build ohne Xcode-Dev-Modus gibt es keinen `"Dev Pro Mock"`-Schalter.
   - Result: `UNVERIFIED (needs iPhone)`
 
 ### Schwärzung, Rechnungen & OCR (`r1-redaction-ocr`)
 - [ ] **3. Irreversible Schwärzung im PDF, Word & Text-Export**
   - Where: Sideloaded IPA (für OCR-Textprüfung)
-  - Steps: Ein Dokument mit Text öffnen -> `"Unterschrift / Markieren"` -> `"Schwärzen"` wählen und ein Wort (z. B. eine IBAN) überdecken -> `"Fertig"`. Danach als PDF exportieren, in der Dateien-App öffnen und versuchen, an der geschwärzten Stelle Text zu markieren/kopieren. Auch `"Text anzeigen"` -> `"Kopieren"` prüfen.
+  - Steps: Ein Dokument mit Text öffnen -> `"Markieren & Unterschrift"` -> `"Schwärzen"` wählen und ein Wort (z. B. eine IBAN) überdecken -> `"Fertig"`. Danach als PDF exportieren, in der Dateien-App öffnen und versuchen, an der geschwärzten Stelle Text zu markieren/kopieren. Auch `"Text anzeigen"` -> `"Text kopieren"` prüfen.
   - Expected: Die geschwärzte Stelle ist im PDF tiefschwarz abgedeckt und enthält keinen auswählbaren/kopierbaren unsichtbaren Text darunter; auch im `"Text anzeigen"`-Dialog fehlt das geschwärzte Wort, während das Originalfoto in der App nicht zerstört wird.
   - Result: `UNVERIFIED (needs iPhone)`
 - [ ] **4. DACH-Rechnungsfelder extrahieren**
@@ -51,14 +51,14 @@ Grouped by feature. Per item:
   - Result: `UNVERIFIED (needs iPhone)`
 
 ### Ausweis-Modus & QR-/GiroCode-Scanner (`r1-qr-ausweis`)
-- [ ] **7. Ausweis-Kopie mit Zweck-Wasserzeichen & Schwärzung**
+- [ ] **7. Ausweis-Kopie mit Zweck-Wasserzeichen & Vorschau**
   - Where: Expo Go oder IPA
-  - Steps: `"Werkzeuge"` -> `"Ausweis-Kopie"` -> Vorder- und Rückseite aufnehmen -> Zweck-Chip (z. B. `"Bankkonto"`) und optional Feld-Schwärzung aktivieren -> `"Dokument erstellen"`.
-  - Expected: Die Vorschau zeigt das A4-Layout mit Zweck-Wasserzeichen; nach `"Dokument erstellen"` schließt der Dialog sauber und öffnet ohne Einfrieren das fertige Dokument.
+  - Steps: `"Werkzeuge"` -> `"Ausweis-Modus (Vorder- & Rückseite)"` -> Vorder- und Rückseite aufnehmen -> Zweck-Chip (z. B. `"Bankkonto"`) auswählen -> `"A4-Ausweisseite erstellen"`.
+  - Expected: Die Live-Vorschau zeigt das A4-Layout mit Zweck-Wasserzeichen; nach `"A4-Ausweisseite erstellen"` schließt der Dialog sauber und öffnet ohne Einfrieren das fertige Dokument.
   - Result: `UNVERIFIED (needs iPhone)`
 - [ ] **8. QR- & SEPA-GiroCode-Scanner Sicherheit**
   - Where: Expo Go oder IPA
-  - Steps: `"Werkzeuge"` -> `"QR-Code scannen"` -> einen Link-QR-Code oder SEPA-GiroCode scannen.
+  - Steps: `"Werkzeuge"` -> `"QR- & GiroCode-Scanner"` -> einen Link-QR-Code oder SEPA-GiroCode scannen.
   - Expected: Links öffnen sich niemals automatisch, sondern zeigen zuerst eine Vorschau/Warnung; beim Beenden oder Verwerfen bleiben keine temporären Dateien zurück.
   - Result: `UNVERIFIED (needs iPhone)`
 

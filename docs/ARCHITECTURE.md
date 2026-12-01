@@ -755,7 +755,7 @@ All native functions live in the single local Expo module `modules/scanflow-ocr`
   - `'redaction'` annotation (`RENDER_VERSION = 3`) burns solid `#000000` (`SrcOver`, +1.5 px halo expansion) into rendered exports while leaving `original_uri` untouched (G3). `redactOcrLines()` scrubs overlapping OCR words before PDF text layer, DOCX, and clipboard export (`verified by tests` in `__tests__/redaction.test.ts`).
   - `invoiceExtractor.ts` extracts IBAN (Mod-97), EUR totals, due/invoice dates, and invoice numbers deterministically offline (Pro `ocr_search`).
 - **Modular Edge Detection (`src/imaging/edge/{planes,hough,scoring,quadSearch}.ts`):**
-  - Split 1,090-line `edgeDetection.ts` into 4 pure stages with per-call scratch typed arrays, eliminating 960 per-frame allocations/sorts while preserving `<= 1e-6` quad parity (`verified by tests`).
+  - Split 1,090-line `edgeDetection.ts` into 4 pure stages with per-call scratch typed arrays, eliminating 960 per-frame allocations/sorts while preserving `edgeDetection.test.ts` accuracy (< 2% corner error) and stage unit tests (`verified by tests`).
 - **Backup Manifest v2 & Transactional Repository (`src/utils/backupManifest.ts`, `BackupService.ts`, `DocumentRepository.ts`):**
   - `BACKUP_MANIFEST_VERSION = 2` (v1 backward-compatible) preserves trashed documents and recomputes `ocrKey` on restore.
   - `DocumentRepository` uses a per-`documentId` async mutex for page mutations + `waitForPageWrites(pageId)`, runs `DELETE` inside `db.withTransactionAsync` before disk unlinks, and skips redundant `previewUri` copies in `clonePages`.

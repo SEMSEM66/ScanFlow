@@ -23,6 +23,7 @@ Statuses: `open`, `assigned`, `in review`, `merged`, `deferred`, `dropped`.
 | **R1-BACKUP-REPO** | **10** | P0 | Manifest v2, Atomic Backup Restore Rollback & Transactional Repository | `SKEP-1`, `SEC-4`, `QA-1`, `PERF-6`, `PROD-5`, `SKEP-5`, `QA-4`, `SKEP-2` | `@r1-backup-repo` | `merged` | Shipped in `8c97e0c` -> `abd1af4`. |
 | **R1-EDGE-FORMATS** | **10** | P2 | Edge Detection Modularization, Zero-Alloc Buffers & Expanded Page Formats | `IMG-7`, `PERF-5`, `IMG-4`, `IOS-1`, `SKEP-3`, `PROD-2` | `@perf` | `merged` | Shipped in `77985cd` -> `abd1af4`. |
 | **R1-QR-AUSWEIS** | **10** | P2 | ID-Card Purpose Presets, Live Preview & Barcode Scanner UX | `PROD-5`, `IOS-2`, `IOS-4`, `SKEP-4` | `@r1-qr-ausweis` | `merged` | Shipped in `5118b45` -> `abd1af4`. |
+| **R1-STARTUP-PERF** | **9** | P2 | Parallel Cold-Startup I/O (`Promise.all`) & Deferred Trash Purge | `PERF-2` | `@r1-sec-sandbox` | `merged` | Shipped in `app/_layout.tsx` -> `abd1af4`. |
 | **R1-BACKLOG** | **-** | P1 | Round 1 Backlog, Decisions & G10 Store Compliance Sync | `SEC-6` | `@scribe` | `merged` | Shipped in `c04958c` -> `abd1af4`. |
 
 ---
@@ -42,7 +43,6 @@ Statuses: `open`, `assigned`, `in review`, `merged`, `deferred`, `dropped`.
 
 | Proposal | Title | Rationale |
 | :--- | :--- | :--- |
-| **PERF-2** | Parallelize Cold-Startup I/O & Defer `purgeExpiredTrash()` | Queued for Round 3 (ensure `clearCaches()` finishes before incoming URL handling). |
 | **PERF-1** | SQLite FTS5 Full-Text Search Migration | **Deferred pending German compound-word trigram proof:** SQLite standard FTS5 `unicode61` tokenizer only matches full words/prefixes, breaking substring/infix matching (e.g. `"Stromrechnung"` for `"rechnung"`). Trigram tokenizer must be proven across Node `DatabaseSync` and iOS `expo-sqlite` first. |
 | **DES-5** (Reanimated) | Reanimated Swipe Gestures & Shared Element Transitions | **Deferred pending headless test mock verification:** Safe Reduce-Motion core shipped in `R2-A11Y-PERF-QA`; full Reanimated gesture handlers deferred to avoid Jest flakiness. |
 | **PERF-4** (partial) | Fixed `getItemLayout` for Library Grid | **Dropped:** Document cards have variable dynamic heights (OCR snippets, tag chips, Dynamic Type). Retained `React.memo` and window tuning instead. |

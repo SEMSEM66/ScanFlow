@@ -87,7 +87,7 @@ Designed as a clean, ad-free alternative to apps like CamScanner, ScanFlow proce
 
 ### Phase V2 – Compliance, Legal & Store Package (v2.0.0, M6 & M7)
 - **📋 Apple Privacy Manifest (`PrivacyInfo.xcprivacy`):** full compliance with Apple's spring 2024 privacy mandate (`NSPrivacyTracking: false`, zero tracking domains, zero collected data types, and documented required reason API codes).
-- **🔒 Zero-Network Quality Gate:** automated CI quality gate (`npm run check:network`) verifying 0 network calls and 0 telemetry SDKs across all application source files.
+- **🔒 Zero-Network Quality Gate:** automated CI quality gate (`npm run check:network`) verifying 0 network calls and 0 telemetry SDKs across all 132 application source files.
 - **⚖️ In-App Legal Readers:** native offline viewers for Privacy Policy, Terms of Service (EULA), and Open Source Licenses under *Einstellungen → Über*.
 - **📦 Complete Store Submission Package (`docs/store/`):** localized German and English metadata, descriptions, keywords, review notes, age rating declaration (4+), and EAR Category 5 exemption documentation for `ITSAppUsesNonExemptEncryption = false`.
 - **🚀 Dual Distribution Guide (`docs/RELEASING.md`):** step-by-step instructions for publishing via EAS Build + EAS Submit (primary) or signed GitHub Actions macOS runner.
