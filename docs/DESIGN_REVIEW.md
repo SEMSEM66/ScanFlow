@@ -28,3 +28,9 @@ The `/design` mockups are a baseline, not a ceiling (`docs/SWARM_CHARTER.md` sec
 - **Mode:** both
 - **Proposal:** Added semantic border color, initial-open loading states, `insets.bottom`-aware `batchBar`, empty/filter-reset/error retry states (`libraryEmptyState.ts`), feminine `"die PIN"`, DIN 5008 spacing (`100 %`), typographic `…`, singular `*One` i18n keys, and accurate 30-day Trash wording.
 - **Status:** done (`swarm/r1-design-ui @ 300a785`, integrated in `abd1af4`)
+
+### Settings Decomposition, Search Filters & Document Find/Undo (`app/(tabs)/(settings)/index.tsx`, `app/search.tsx`, `app/document/[id].tsx`)
+- **Finding:** `settings/index.tsx` had grown to 1,237 lines, lacked a storage breakdown / last-backup indicator, and `document/[id].tsx` had no in-document Find bar or per-page Undo/Redo controls.
+- **Mode:** both
+- **Proposal:** Decomposed Settings into 4 semantic-token `SettingsSection*` components (`1,237 -> 481` lines) with `>= 44 pt` OCR language chips and storage breakdown; added compact Find bar + translucent yellow `OcrBox` highlights + `>= 44x44` Undo/Redo buttons in `document/[id].tsx`, and filter chips + clearable recent searches in `app/search.tsx`.
+- **Status:** done (`swarm/r2-settings-backup-ux @ 2bf8c88` & `swarm/r2-search-highlight @ f432993`, integrated in `e2bcf26`; on-device UI `UNVERIFIED (needs iPhone)`)

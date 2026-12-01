@@ -28,14 +28,15 @@ Statuses: `open`, `assigned`, `in review`, `merged`, `deferred`, `dropped`.
 
 ---
 
-## 2. Round 2 Active Slices (`swarm/integration @ abd1af4`)
+## 2. Round 2 Shipped Slices (`swarm/integration @ e2bcf26`)
 
 | ID | Score | Pri | Item | Source Proposals | Owner | Status | Notes |
 | :--- | :---: | :---: | :--- | :--- | :--- | :--- | :--- |
-| **R2-OCR-LANGS** | **10** | P2 | Configurable Vision OCR Languages (`ocrKey` v1 compat), Blank/Sideways Hint & Smart Tagging | `IMG-5`, `PROD-6` (Part 3) | `@r2-ocr-langs` | `assigned` | `swarm/r2-ocr-langs`; zero Swift edits (G7), additive tags only when `tags.length === 0`. |
-| **R2-SEARCH-HIGHLIGHT** | **10** | P2 | In-Document OCR Word Highlight Overlay, Page Undo/Redo & Search Filter Chips + Recent Searches | `PROD-2` (Part 2), `PROD-7` (Part 2) | `@r2-search-highlight` | `assigned` | `swarm/r2-search-highlight`; uses `normalizeForSearch` and `UndoStack`. |
-| **R2-SETTINGS-BACKUP-UX** | **9** | P2 | Modular Settings Split (`<500` lines), Storage Breakdown, Last-Backup Badge, Restore Confirm & OCR Picker | `QA-6`, `PROD-5` (UI), `IMG-5` (UI) | `@r2-settings-backup-ux` | `assigned` | `swarm/r2-settings-backup-ux`; preserves Round 1 `authenticateOwner` gates. |
-| **R2-A11Y-PERF-QA** | **9** | P2 | Lock-Guarded VoiceOver Announcements, Shared Reduce-Motion (`PinPad`) & Word `.docx` Table Reconstruction | `IOS-5`, `DES-5` (core), `Seed #13` | `@r2-a11y-perf-qa` | `assigned` | `swarm/r2-a11y-perf-qa`; suppresses announcements when locked/inactive. |
+| **R2-OCR-LANGS** | **10** | P2 | Configurable Vision OCR Languages (`ocrKey` v1 compat), Blank/Sideways Hint & Smart Tagging | `IMG-5`, `PROD-6` (Part 3) | `@r2-ocr-langs` | `merged` | Shipped in `ab9de65` -> `e2bcf26`. |
+| **R2-SEARCH-HIGHLIGHT** | **10** | P2 | In-Document OCR Word Highlight Overlay, Page Undo/Redo & Search Filter Chips + Recent Searches | `PROD-2` (Part 2), `PROD-7` (Part 2) | `@r2-search-highlight` | `merged` | Shipped in `f432993` -> `e2bcf26`. |
+| **R2-SETTINGS-BACKUP-UX** | **9** | P2 | Modular Settings Split (`1237->481` lines), Storage Breakdown, Last-Backup Badge, Restore Confirm & OCR Picker | `QA-6`, `PROD-5` (UI), `IMG-5` (UI) | `@r2-settings-backup-ux` | `merged` | Shipped in `2bf8c88` -> `e2bcf26`. |
+| **R2-A11Y-PERF-QA** | **9** | P2 | Lock-Guarded VoiceOver Announcements, Shared Reduce-Motion (`PinPad`) & Word `.docx` Table Reconstruction | `IOS-5`, `DES-5` (core), `Seed #13` | `@r2-a11y-perf-qa` | `merged` | Shipped in `ed613c4` -> `e2bcf26`. |
+| **R1-REFLECT** | **-** | P1 | Round 1 Reflection Docs Sync & G10 Compliance | - | `@scribe` | `merged` | Shipped in `c3d97f3` -> `e2bcf26`. |
 
 ---
 
