@@ -330,8 +330,15 @@ export const SignatureAnnotationModal: React.FC<SignatureAnnotationModalProps> =
       <KeyboardAvoidingView behavior={Platform.OS === 'ios' ? 'padding' : undefined} style={{ flex: 1 }}>
         <View style={[styles.container, { backgroundColor: colors.background }]}>
           <View style={[styles.header, { borderBottomColor: colors.borderLight }]}>
-            <TouchableOpacity disabled={saving} onPress={onClose} style={styles.headerBtn}>
-              <Text style={[typography.body, { color: colors.primary }]}>{t.common.cancel}</Text>
+            <TouchableOpacity
+              disabled={saving}
+              onPress={onClose}
+              style={styles.headerBtn}
+              accessibilityRole="button"
+            >
+              <Text maxFontSizeMultiplier={1.3} style={[typography.body, { color: colors.primary }]}>
+                {t.common.cancel}
+              </Text>
             </TouchableOpacity>
             <Text style={[typography.headline, styles.headerTitle, { color: colors.textPrimary }]}>
               {page ? t.annotations.title : t.annotations.manageSignatures}
@@ -342,8 +349,11 @@ export const SignatureAnnotationModal: React.FC<SignatureAnnotationModalProps> =
                   disabled={saving}
                   onPress={() => void handleFinishPageAnnotations()}
                   style={styles.headerSaveBtn}
+                  accessibilityRole="button"
                 >
-                  <Text style={[typography.bodyBold, { color: colors.primary }]}>{t.common.save}</Text>
+                  <Text maxFontSizeMultiplier={1.3} style={[typography.bodyBold, { color: colors.primary }]}>
+                    {t.common.save}
+                  </Text>
                 </TouchableOpacity>
               ) : null}
             </View>
@@ -381,6 +391,10 @@ export const SignatureAnnotationModal: React.FC<SignatureAnnotationModalProps> =
                   onAnnotationTouchStart={handleAnnotationTouchStart}
                   onAnnotationTouchMove={handleAnnotationTouchMove}
                   onAnnotationTouchEnd={handleAnnotationTouchEnd}
+                  onDeleteAnnotation={(id) => {
+                    pushAnnotations(annotationsRef.current.filter((a) => a.id !== id));
+                    if (selectedId === id) setSelectedId(null);
+                  }}
                 />
 
                 <AnnotationToolbar

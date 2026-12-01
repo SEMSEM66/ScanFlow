@@ -35,9 +35,8 @@ const NESTED_RADIUS = concentric(CARD_RADIUS, CARD_PADDING);
 const CHIP_HEIGHT = 44;
 
 export const SettingsSectionOcr: React.FC = () => {
-  const { colors, typography, spacing, isDark } = useTheme();
+  const { colors, typography, spacing } = useTheme();
   const { t, formatString } = useTranslation();
-  const subduedPrimaryText = isDark ? colors.textPrimary : colors.primary;
 
   const ocrAvailable = ocrService.available;
   const [ocrEnabled, setOcrEnabled] = useState(true);
@@ -150,7 +149,7 @@ export const SettingsSectionOcr: React.FC = () => {
         <View style={styles.toggleRow}>
           <View style={styles.toggleRowLeft}>
             <View style={[styles.iconBox, { backgroundColor: colors.primarySubdued }]}>
-              <Icon name="doc.text" size={20} color={colors.primary} />
+              <Icon name="doc.text" size={20} color={colors.primaryText} />
             </View>
             <View style={styles.rowText}>
               <Text style={[typography.bodyBold, { color: colors.textPrimary }]}>{t.ocr.enable}</Text>
@@ -201,7 +200,7 @@ export const SettingsSectionOcr: React.FC = () => {
                       style={[
                         typography.caption1,
                         {
-                          color: active ? subduedPrimaryText : colors.textPrimary,
+                          color: active ? colors.primaryText : colors.textPrimary,
                           fontWeight: active ? '700' : '500',
                         },
                       ]}

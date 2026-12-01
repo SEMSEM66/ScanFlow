@@ -69,9 +69,8 @@ export const SettingsSectionBackup: React.FC<SettingsSectionBackupProps> = ({
   caps,
   verifyOwner,
 }) => {
-  const { colors, typography, spacing, isDark } = useTheme();
+  const { colors, typography, spacing } = useTheme();
   const { t, language, formatString } = useTranslation();
-  const subduedPrimaryText = isDark ? colors.textPrimary : colors.primary;
 
   const [docCount, setDocCount] = useState(0);
   const [breakdown, setBreakdown] = useState<StorageBreakdown>(() =>
@@ -333,7 +332,7 @@ export const SettingsSectionBackup: React.FC<SettingsSectionBackupProps> = ({
           accessibilityRole="button"
           style={[styles.clearCacheBtn, styles.rowDivided, { borderTopColor: colors.borderLight }]}
         >
-          <Text style={[typography.bodyMedium, { color: colors.primary }]}>{t.settings.clearCache}</Text>
+          <Text style={[typography.bodyMedium, { color: colors.primaryText }]}>{t.settings.clearCache}</Text>
         </TouchableOpacity>
       </View>
 
@@ -344,7 +343,7 @@ export const SettingsSectionBackup: React.FC<SettingsSectionBackupProps> = ({
       <View style={[styles.card, { backgroundColor: colors.card, borderColor: colors.cardBorder }]}>
         <View style={styles.headerRow}>
           <View style={[styles.iconBox, { backgroundColor: colors.primarySubdued }]}>
-            <Icon name="archivebox" size={20} color={colors.primary} />
+            <Icon name="archivebox" size={20} color={colors.primaryText} />
           </View>
           <View style={{ flex: 1 }}>
             <Text style={[typography.bodyBold, { color: colors.textPrimary }]}>
@@ -372,8 +371,8 @@ export const SettingsSectionBackup: React.FC<SettingsSectionBackupProps> = ({
 
         {showReminder ? (
           <View style={[styles.reminderBanner, { backgroundColor: colors.primarySubdued, borderColor: colors.primaryBorder }]}>
-            <Icon name="exclamationmark.circle" size={16} color={subduedPrimaryText} style={{ marginRight: 8 }} />
-            <Text style={[typography.caption2, { color: subduedPrimaryText, flex: 1, fontWeight: '600' }]}>
+            <Icon name="exclamationmark.circle" size={16} color={colors.primaryText} style={{ marginRight: 8 }} />
+            <Text style={[typography.caption2, { color: colors.primaryText, flex: 1, fontWeight: '600' }]}>
               {elapsedDays === null
                 ? formatString(t.backup.reminderNever, { count: docCount })
                 : formatString(t.backup.reminderStale, { days: elapsedDays })}
@@ -383,8 +382,8 @@ export const SettingsSectionBackup: React.FC<SettingsSectionBackupProps> = ({
 
         {backupBusy ? (
           <View style={[styles.busyBox, { backgroundColor: colors.primarySubdued, marginTop: 14 }]}>
-            <ActivityIndicator size="small" color={subduedPrimaryText} />
-            <Text style={[typography.footnote, { color: subduedPrimaryText, fontWeight: '600', marginLeft: 8 }]}>
+            <ActivityIndicator size="small" color={colors.primaryText} />
+            <Text style={[typography.footnote, { color: colors.primaryText, fontWeight: '600', marginLeft: 8 }]}>
               {backupBusy}
             </Text>
           </View>

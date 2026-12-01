@@ -262,6 +262,47 @@ export default function DocumentDetailScreen() {
     return findMatchingWordBoxes(pageOcrState.record.lines, q);
   }, [currentPage, currentGeometryKey, currentAnnotationsKey, pageOcrState, findQuery]);
 
+  const findStatusMessage = useMemo(() => {
+    if (!isFindVisible || findQuery.trim().length === 0) return null;
+    if (!ocrService.available) return t.scan.findOcrUnavailable;
+    if (highlightBoxes.length > 0) {
+      return highlightBoxes.length === 1
+        ? t.filters.findMatchOne
+        : formatString(t.filters.findMatches, { count: highlightBoxes.length });
+    }
+    const isOcrPending =
+      ocrEnabled &&
+      (!pageOcrState ||
+        pageOcrState.pageId !== currentPage?.id ||
+        pageOcrState.geometryKey !== currentGeometryKey ||
+        pageOcrState.annotationsKey !== currentAnnotationsKey ||
+        pageOcrState.record === null);
+    return isOcrPending ? t.scan.findOcrPending : t.filters.findNoMatches;
+  }, [
+    isFindVisible,
+    findQuery,
+    highlightBoxes.length,
+    ocrEnabled,
+    pageOcrState,
+    currentPage?.id,
+    currentGeometryKey,
+    currentAnnotationsKey,
+    t.scan.findOcrUnavailable,
+    t.scan.findOcrPending,
+    t.filters.findMatchOne,
+    t.filters.findMatches,
+    t.filters.findNoMatches,
+    formatString,
+  ]);
+
+  useEffect(() => {
+    if (!findStatusMessage) return;
+    const timer = setTimeout(() => {
+      announce(findStatusMessage);
+    }, 450);
+    return () => clearTimeout(timer);
+  }, [findStatusMessage, announce]);
+
   // Render the current page preview + filter thumbnails first (with background OCR paused),
   // then kick OCR and render the remaining pages in the background.
   useEffect(() => {
@@ -739,22 +780,9 @@ export default function DocumentDetailScreen() {
             returnKeyType="search"
             accessibilityLabel={t.filters.findInDocument}
           />
-          {findQuery.trim().length > 0 ? (
-            <Text style={[typography.caption1, { color: highlightBoxes.length > 0 ? colors.primary : colors.textMuted, fontWeight: '600' }]}>
-              {!ocrService.available
-                ? t.scan.findOcrUnavailable
-                : highlightBoxes.length > 0
-                  ? highlightBoxes.length === 1
-                    ? t.filters.findMatchOne
-                    : formatString(t.filters.findMatches, { count: highlightBoxes.length })
-                  : ocrEnabled &&
-                      (!pageOcrState ||
-                        pageOcrState.pageId !== currentPage.id ||
-                        pageOcrState.geometryKey !== currentGeometryKey ||
-                        pageOcrState.annotationsKey !== currentAnnotationsKey ||
-                        pageOcrState.record === null)
-                    ? t.scan.findOcrPending
-                    : t.filters.findNoMatches}
+          {findStatusMessage ? (
+            <Text style={[typography.caption1, { color: highlightBoxes.length > 0 ? colors.primaryText : colors.textMuted, fontWeight: '600' }]}>
+              {findStatusMessage}
             </Text>
           ) : null}
           {findQuery.length > 0 ? (
@@ -785,7 +813,7 @@ export default function DocumentDetailScreen() {
       {isCurrentBlank ? (
         <Card radius={radius.md} color={colors.primarySubdued} borderColor={colors.primaryBorder} style={styles.contentReviewBanner}>
           <View style={styles.contentReviewHeader}>
-            <Icon name="doc" size={18} color={colors.primary} />
+            <Icon name="doc" size={18} color={colors.primaryText} />
             <Text numberOfLines={2} style={[typography.footnote, styles.reviewText, { color: colors.textPrimary, fontWeight: '600' }]}>
               {t.scan.blankPageTitle}
             </Text>
@@ -797,7 +825,7 @@ export default function DocumentDetailScreen() {
               accessibilityRole="button"
               accessibilityLabel={t.scan.blankPageActionDelete}
             >
-              <Text style={[typography.footnote, { color: colors.danger, fontWeight: '700' }]}>{t.scan.blankPageActionDelete}</Text>
+              <Text style={[typography.footnote, { color: colors.dangerText, fontWeight: '700' }]}>{t.scan.blankPageActionDelete}</Text>
             </TouchableOpacity>
             <TouchableOpacity
               onPress={() => dismissBlankPage(currentPage.id)}
@@ -805,14 +833,14 @@ export default function DocumentDetailScreen() {
               accessibilityRole="button"
               accessibilityLabel={t.scan.blankPageActionKeep}
             >
-              <Text style={[typography.footnote, { color: colors.primary, fontWeight: '700' }]}>{t.scan.blankPageActionKeep}</Text>
+              <Text style={[typography.footnote, { color: colors.primaryText, fontWeight: '700' }]}>{t.scan.blankPageActionKeep}</Text>
             </TouchableOpacity>
           </View>
         </Card>
       ) : isCurrentSideways ? (
         <Card radius={radius.md} color={colors.primarySubdued} borderColor={colors.primaryBorder} style={styles.contentReviewBanner}>
           <View style={styles.contentReviewHeader}>
-            <Icon name="rotate.right" size={18} color={colors.primary} />
+            <Icon name="rotate.right" size={18} color={colors.primaryText} />
             <Text numberOfLines={2} style={[typography.footnote, styles.reviewText, { color: colors.textPrimary, fontWeight: '600' }]}>
               {t.scan.sidewaysPageTitle}
             </Text>
@@ -824,7 +852,7 @@ export default function DocumentDetailScreen() {
               accessibilityRole="button"
               accessibilityLabel={t.scan.sidewaysPageActionRotate}
             >
-              <Text style={[typography.footnote, { color: colors.primary, fontWeight: '700' }]}>{t.scan.sidewaysPageActionRotate}</Text>
+              <Text style={[typography.footnote, { color: colors.primaryText, fontWeight: '700' }]}>{t.scan.sidewaysPageActionRotate}</Text>
             </TouchableOpacity>
             <TouchableOpacity
               onPress={() => dismissSidewaysPage(currentPage.id)}
@@ -838,14 +866,14 @@ export default function DocumentDetailScreen() {
         </Card>
       ) : reviewPages.length > 0 ? (
         <Card radius={radius.md} color={colors.primarySubdued} borderColor={colors.primaryBorder} style={styles.reviewBanner}>
-          <Icon name="crop" size={18} color={colors.primary} />
+          <Icon name="crop" size={18} color={colors.primaryText} />
           <Text numberOfLines={2} style={[typography.footnote, styles.reviewText, { color: colors.textPrimary }]}>
             {reviewPages.length === 1
               ? formatString(t.scan.reviewOne, { page: pages.indexOf(reviewPages[0]) + 1 })
               : formatString(t.scan.reviewMany, { count: reviewPages.length })}
           </Text>
           <TouchableOpacity onPress={handleReview} hitSlop={{ top: 8, bottom: 8, left: 8, right: 8 }}>
-            <Text style={[typography.footnote, { color: colors.primary, fontWeight: '700' }]}>{t.scan.reviewAction}</Text>
+            <Text style={[typography.footnote, { color: colors.primaryText, fontWeight: '700' }]}>{t.scan.reviewAction}</Text>
           </TouchableOpacity>
           <TouchableOpacity
             onPress={() => setReviewIds([])}

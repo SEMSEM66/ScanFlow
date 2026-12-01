@@ -15,6 +15,7 @@ export const lightColors = {
   primary: '#0066FF', // Vibrant iOS Blue from design mocks
   primarySubdued: '#F4F8FF', // calibrated >= 4.5:1 with primary (4.54:1)
   primaryBorder: '#B8D5FF',
+  primaryText: '#0066FF', // >= 4.5:1 on primarySubdued (#F4F8FF: 4.54:1), surface & surfaceSubdued
   
   success: '#34C759',
   danger: '#D70015', // calibrated >= 5.1:1 on bg/surface, >= 4.7:1 on dangerSubdued
@@ -62,11 +63,12 @@ export const darkColors: typeof lightColors = {
   primary: '#1C70E8', // calibrated for >= 4.5:1 with onPrimary (#FFFFFF) and >= 3.0:1 on dark surfaces
   primarySubdued: '#0C1A30',
   primaryBorder: '#234C8C',
+  primaryText: '#5EA1FF', // >= 4.5:1 on primarySubdued (#0C1A30: 6.65:1), surface & surfaceSubdued (>= 5.13:1)
   
   success: '#30D158',
   danger: '#FF453A', // >= 5.0:1 on dark surface, >= 4.5:1 on dangerSubdued
   dangerSubdued: '#3B1A18',
-  dangerText: '#FF453A',
+  dangerText: '#FF5247', // >= 4.5:1 on surfaceSubdued (#25262C), surface, primarySubdued, and dangerSubdued
   warning: '#FF9F0A',
   
   favorite: '#FBBF24',

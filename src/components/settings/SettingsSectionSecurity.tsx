@@ -210,7 +210,7 @@ export const SettingsSectionSecurity: React.FC<SettingsSectionSecurityProps> = (
         <View style={styles.toggleRow}>
           <View style={styles.toggleRowLeft}>
             <View style={[styles.iconBox, { backgroundColor: colors.primarySubdued }]}>
-              <Icon name="lock.fill" size={20} color={colors.primary} />
+              <Icon name="lock.fill" size={20} color={colors.primaryText} />
             </View>
             <View style={styles.rowText}>
               <Text style={[typography.bodyBold, { color: colors.textPrimary }]}>{t.settings.appLock}</Text>
@@ -275,7 +275,7 @@ export const SettingsSectionSecurity: React.FC<SettingsSectionSecurityProps> = (
                   style={[styles.smallPillBtn, { backgroundColor: colors.surfaceSubdued }]}
                   accessibilityRole="button"
                 >
-                  <Text style={[typography.caption1, { color: colors.primary, fontWeight: '700' }]}>
+                  <Text style={[typography.caption1, { color: colors.primaryText, fontWeight: '700' }]}>
                     {t.security.pinChange}
                   </Text>
                 </TouchableOpacity>
@@ -285,7 +285,7 @@ export const SettingsSectionSecurity: React.FC<SettingsSectionSecurityProps> = (
                   style={[styles.smallPillBtn, { backgroundColor: colors.surfaceSubdued }]}
                   accessibilityRole="button"
                 >
-                  <Text style={[typography.caption1, { color: colors.danger, fontWeight: '700' }]}>
+                  <Text style={[typography.caption1, { color: colors.dangerText, fontWeight: '700' }]}>
                     {t.security.pinRemove}
                   </Text>
                 </TouchableOpacity>
@@ -297,7 +297,7 @@ export const SettingsSectionSecurity: React.FC<SettingsSectionSecurityProps> = (
                 style={[styles.smallPillBtn, { backgroundColor: colors.surfaceSubdued }]}
                 accessibilityRole="button"
               >
-                <Text style={[typography.caption1, { color: colors.primary, fontWeight: '700' }]}>
+                <Text style={[typography.caption1, { color: colors.primaryText, fontWeight: '700' }]}>
                   {t.security.pinSetup}
                 </Text>
               </TouchableOpacity>

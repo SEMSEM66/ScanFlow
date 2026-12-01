@@ -130,6 +130,9 @@ export const en: typeof de = {
     findOcrUnavailable: 'Text recognition unavailable in Expo Go',
     findOcrPending: 'Recognizing text …',
     importCancelled: 'Import cancelled',
+    takePhoto: 'Take photo',
+    reviewPages: 'Review captured pages ({{count}})',
+    pageCaptured: 'Page {{count}} captured',
   },
   crop: {
     title: 'Crop',
@@ -148,6 +151,11 @@ export const en: typeof de = {
     invalidQuad: 'The corners do not form a valid quadrilateral. Please drag them so that they form a convex shape.',
     notDetected: 'No document detected – please place the corners manually.',
     saveFailed: 'The crop could not be saved.',
+    cornerTopLeft: 'Top-left corner',
+    cornerTopRight: 'Top-right corner',
+    cornerBottomRight: 'Bottom-right corner',
+    cornerBottomLeft: 'Bottom-left corner',
+    cornerHint: 'Drag to adjust crop area',
   },
   filters: {
     title: 'Edit Document',

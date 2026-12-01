@@ -128,6 +128,9 @@ export const de = {
     findOcrUnavailable: 'Texterkennung in Expo Go nicht verfügbar',
     findOcrPending: 'Texterkennung läuft …',
     importCancelled: 'Import abgebrochen',
+    takePhoto: 'Foto aufnehmen',
+    reviewPages: 'Aufgenommene Seiten ansehen ({{count}})',
+    pageCaptured: 'Seite {{count}} aufgenommen',
   },
   crop: {
     title: 'Zuschneiden',
@@ -146,6 +149,11 @@ export const de = {
     invalidQuad: 'Die Ecken ergeben kein gültiges Viereck. Bitte die Ecken so ziehen, dass ein konvexes Viereck entsteht.',
     notDetected: 'Kein Dokument erkannt – bitte die Ecken manuell setzen.',
     saveFailed: 'Zuschnitt konnte nicht gespeichert werden.',
+    cornerTopLeft: 'Ecke oben links',
+    cornerTopRight: 'Ecke oben rechts',
+    cornerBottomRight: 'Ecke unten rechts',
+    cornerBottomLeft: 'Ecke unten links',
+    cornerHint: 'Zum Anpassen des Zuschnitts ziehen',
   },
   filters: {
     title: 'Dokument bearbeiten',
