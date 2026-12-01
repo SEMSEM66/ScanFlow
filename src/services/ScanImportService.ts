@@ -50,6 +50,8 @@ export interface SavedScan {
 export interface ScanNotice {
   pageIds: string[];
   undetectedPageIds: string[];
+  blankPageIds?: string[];
+  sidewaysPageIds?: string[];
 }
 
 const notices = new Map<string, ScanNotice>();
@@ -61,15 +63,21 @@ const notices = new Map<string, ScanNotice>();
 export const scanNotices = {
   push(documentId: string, notice: ScanNotice): void {
     const prev = notices.get(documentId);
-    notices.set(
-      documentId,
-      prev
-        ? {
-            pageIds: [...prev.pageIds, ...notice.pageIds],
-            undetectedPageIds: [...prev.undetectedPageIds, ...notice.undetectedPageIds],
-          }
-        : notice
-    );
+    if (!prev) {
+      notices.set(documentId, notice);
+      return;
+    }
+    const merged: ScanNotice = {
+      pageIds: [...prev.pageIds, ...notice.pageIds],
+      undetectedPageIds: [...prev.undetectedPageIds, ...notice.undetectedPageIds],
+    };
+    if (prev.blankPageIds || notice.blankPageIds) {
+      merged.blankPageIds = [...(prev.blankPageIds ?? []), ...(notice.blankPageIds ?? [])];
+    }
+    if (prev.sidewaysPageIds || notice.sidewaysPageIds) {
+      merged.sidewaysPageIds = [...(prev.sidewaysPageIds ?? []), ...(notice.sidewaysPageIds ?? [])];
+    }
+    notices.set(documentId, merged);
   },
   take(documentId: string): ScanNotice | null {
     const notice = notices.get(documentId) ?? null;

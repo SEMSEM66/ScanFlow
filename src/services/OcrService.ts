@@ -5,7 +5,7 @@ import { ScanFlowOcr } from '../../modules/scanflow-ocr';
 import { base64ToUint8, extractPdfTextFromBytes, type DocxPageInput } from '../docx';
 import { redactOcrLines } from '../ocr/redaction';
 import { OcrScheduler, type OcrCandidate, type OcrEvent } from '../ocr/scheduler';
-import { ocrKey, pageText } from '../ocr/text';
+import { ocrKey, DEFAULT_OCR_LANGUAGES, normalizeOcrLanguages, pageText } from '../ocr/text';
 import type { OcrLine, PageTextRecord } from '../ocr/types';
 import { linesFromVision } from '../ocr/vision';
 import type { DocumentPage } from '../types';
@@ -26,12 +26,13 @@ import { storageService } from './StorageService';
  */
 
 const ENABLED_KEY = 'scanflow_ocr_enabled';
+const LANGUAGES_KEY = 'scanflow_ocr_languages';
 const CONFIG_OPTS: SecureStore.SecureStoreOptions = {
   keychainAccessible: SecureStore.AFTER_FIRST_UNLOCK_THIS_DEVICE_ONLY,
 };
 export const OCR_ENGINE = 'apple-vision';
-/** Recognition languages in priority order. */
-export const OCR_LANGUAGES = ['de-DE', 'en-US'];
+/** Default recognition languages in priority order. */
+export const OCR_LANGUAGES = [...DEFAULT_OCR_LANGUAGES];
 /** Smallest text height relative to the page height (Vision default 1/32 would skip small print). */
 export const OCR_MIN_TEXT_HEIGHT = 0.008;
 
@@ -50,11 +51,14 @@ type PageState = Pick<
   | 'annotations'
 >;
 
-export const ocrKeyOf = (p: Pick<DocumentPage, 'originalUri' | 'corners' | 'rotation'>) =>
-  ocrKey({ originalUri: p.originalUri, corners: p.corners, rotation: p.rotation });
+export const ocrKeyOf = (
+  p: Pick<DocumentPage, 'originalUri' | 'corners' | 'rotation'>,
+  languages?: readonly string[] | null
+) => ocrKey({ originalUri: p.originalUri, corners: p.corners, rotation: p.rotation }, languages);
 
 export class OcrService {
   private enabled: boolean | null = null;
+  private languages: string[] | null = null;
   private listeners = new Set<Listener>();
   private started = false;
   private readonly scheduler = new OcrScheduler({
@@ -106,6 +110,54 @@ export class OcrService {
     this.emit({ type: 'state', running: this.scheduler.isRunning });
   }
 
+  async getLanguages(): Promise<string[]> {
+    if (this.languages === null) {
+      try {
+        const raw = await SecureStore.getItemAsync(LANGUAGES_KEY, CONFIG_OPTS);
+        if (raw) {
+          const parsed: unknown = JSON.parse(raw);
+          this.languages = Array.isArray(parsed) ? normalizeOcrLanguages(parsed) : [...OCR_LANGUAGES];
+        } else {
+          this.languages = [...OCR_LANGUAGES];
+        }
+      } catch {
+        this.languages = [...OCR_LANGUAGES];
+      }
+    }
+    return [...this.languages];
+  }
+
+  async setLanguages(langs: string[]): Promise<string[]> {
+    const normalized = normalizeOcrLanguages(langs);
+    this.languages = normalized;
+    try {
+      await SecureStore.setItemAsync(LANGUAGES_KEY, JSON.stringify(normalized), CONFIG_OPTS);
+    } catch (err) {
+      console.warn('[OcrService] Could not save the OCR languages:', err);
+    }
+    if (await this.isEnabled()) {
+      this.scheduler.resetFailures();
+      this.kick(300);
+    }
+    this.emit({ type: 'state', running: this.scheduler.isRunning });
+    return [...normalized];
+  }
+
+  async getSupportedLanguages(): Promise<string[]> {
+    const native = ScanFlowOcr;
+    if (native && typeof native.supportedLanguagesAsync === 'function') {
+      try {
+        const supported = await native.supportedLanguagesAsync();
+        if (Array.isArray(supported) && supported.length > 0) {
+          return normalizeOcrLanguages(supported);
+        }
+      } catch {
+        // Safe fallback below
+      }
+    }
+    return [...OCR_LANGUAGES];
+  }
+
   /** Starts background recognition (app start); resumes whenever the app returns to the foreground. */
   start(): void {
     if (this.started || !this.available) return;
@@ -139,7 +191,7 @@ export class OcrService {
   }
 
   hasFailed(page: Pick<DocumentPage, 'id' | 'originalUri' | 'corners' | 'rotation'>): boolean {
-    return this.scheduler.hasFailed(page.id, ocrKeyOf(page));
+    return this.scheduler.hasFailed(page.id, ocrKeyOf(page, this.languages ?? OCR_LANGUAGES));
   }
 
   subscribe(listener: Listener): () => void {
@@ -168,11 +220,12 @@ export class OcrService {
     documentId: string,
     pages: Pick<DocumentPage, 'id' | 'originalUri' | 'corners' | 'rotation' | 'annotations'>[]
   ): Promise<Map<string, PageTextRecord>> {
+    const langs = await this.getLanguages();
     const stored = await pageTextRepository.getForDocument(documentId);
     const fresh = new Map<string, PageTextRecord>();
     for (const p of pages) {
       const r = stored.get(p.id);
-      if (r && r.key === ocrKeyOf(p)) {
+      if (r && r.key === ocrKeyOf(p, langs)) {
         if (p.annotations && p.annotations.some((a) => a.type === 'redaction')) {
           const redacted = redactOcrLines(r.lines, p.annotations);
           fresh.set(p.id, {
@@ -194,14 +247,15 @@ export class OcrService {
    * text layer for this page.
    */
   async linesForExport(page: PageState): Promise<OcrLine[] | null> {
-    const key = ocrKeyOf(page);
+    const langs = await this.getLanguages();
+    const key = ocrKeyOf(page, langs);
     const stored = await pageTextRepository.get(page.id);
     let lines: OcrLine[] | null = null;
     if (stored && stored.key === key) {
       lines = stored.lines;
     } else if (this.available && (await this.isEnabled())) {
-      lines = await this.recognize(page);
-      await this.saveIfCurrent(page.id, key, lines);
+      lines = await this.recognize(page, langs);
+      await this.saveIfCurrent(page.id, key, lines, langs);
     }
     if (!lines) return null;
     return page.annotations && page.annotations.some((a) => a.type === 'redaction')
@@ -214,14 +268,15 @@ export class OcrService {
    * if current, otherwise runs on-device OCR when available.
    */
   async linesForWordExport(page: PageState): Promise<OcrLine[] | null> {
-    const key = ocrKeyOf(page);
+    const langs = await this.getLanguages();
+    const key = ocrKeyOf(page, langs);
     const stored = await pageTextRepository.get(page.id);
     let lines: OcrLine[] | null = null;
     if (stored && stored.key === key) {
       lines = stored.lines;
     } else if (this.available) {
-      lines = await this.recognize(page);
-      await this.saveIfCurrent(page.id, key, lines);
+      lines = await this.recognize(page, langs);
+      await this.saveIfCurrent(page.id, key, lines, langs);
     }
     if (!lines) return null;
     return page.annotations && page.annotations.some((a) => a.type === 'redaction')
@@ -238,8 +293,9 @@ export class OcrService {
   async recognizePdfFile(pdfUri: string): Promise<DocxPageInput[]> {
     const native = ScanFlowOcr;
     if (native && typeof native.recognizePdfAsync === 'function') {
+      const langs = await this.getLanguages();
       const result = await native.recognizePdfAsync(pdfUri, {
-        languages: OCR_LANGUAGES,
+        languages: langs,
         level: 'accurate',
         usesLanguageCorrection: true,
         minimumTextHeight: OCR_MIN_TEXT_HEIGHT,
@@ -308,10 +364,11 @@ export class OcrService {
     const docData = await documentRepository.getById(page.documentId);
     if (!docData || docData.document.deletedAt) return; // deleted or trashed
 
-    const key = ocrKeyOf(page);
+    const langs = await this.getLanguages();
+    const key = ocrKeyOf(page, langs);
     let lines: OcrLine[];
     try {
-      lines = await this.recognize(page);
+      lines = await this.recognize(page, langs);
     } catch (err) {
       // Re-check page existence and non-trashed status on error
       // so deleted/trashed pages don't trip maxConsecutiveFailures (SKEP-2)
@@ -322,15 +379,15 @@ export class OcrService {
       }
       throw err;
     }
-    await this.saveIfCurrent(page.id, key, lines);
+    await this.saveIfCurrent(page.id, key, lines, langs);
   }
 
   /** Saves unless the page was deleted or edited (crop, rotation, retake) during recognition. */
-  private async saveIfCurrent(pageId: string, key: string, lines: OcrLine[]): Promise<void> {
+  private async saveIfCurrent(pageId: string, key: string, lines: OcrLine[], languages: string[]): Promise<void> {
     if (!(await this.isEnabled())) return; // switched off meanwhile
     const now = await documentRepository.getPage(pageId);
-    if (!now || ocrKeyOf(now) !== key) return;
-    await pageTextRepository.save(pageId, { key, engine: OCR_ENGINE, languages: OCR_LANGUAGES, lines });
+    if (!now || ocrKeyOf(now, languages) !== key) return;
+    await pageTextRepository.save(pageId, { key, engine: OCR_ENGINE, languages, lines });
     if (now.pageNumber === 1 && lines.length > 0) {
       try {
         await smartNamingService.onPageOcrCompleted(now.documentId, 1, pageText(lines));
@@ -340,13 +397,13 @@ export class OcrService {
     }
   }
 
-  private async recognize(page: PageState): Promise<OcrLine[]> {
+  private async recognize(page: PageState, languages: string[]): Promise<OcrLine[]> {
     const native = ScanFlowOcr;
     if (!native) throw new Error('Text recognition is not available in this build');
     const image = await imagePipeline.renderForOcr(page);
     try {
       const result = await native.recognizeAsync(image.uri, {
-        languages: OCR_LANGUAGES,
+        languages,
         level: 'accurate',
         usesLanguageCorrection: true,
         minimumTextHeight: OCR_MIN_TEXT_HEIGHT,

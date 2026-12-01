@@ -1,12 +1,15 @@
 import { describe, expect, it } from '@jest/globals';
 import {
+  DEFAULT_OCR_LANGUAGES,
   OCR_VERSION,
+  canonicalOcrLanguages,
   documentText,
   escapeLike,
   findSnippet,
   groupRows,
   joinHyphenation,
   normalizeForSearch,
+  normalizeOcrLanguages,
   ocrKey,
   pageText,
   parseLines,
@@ -59,6 +62,23 @@ describe('ocrKey (staleness of the stored text)', () => {
     const stored = parseCorners(serializeCorners(raw));
     expect(ocrKey({ ...base, corners: stored })).toBe(ocrKey({ ...base, corners: raw }));
     expect(ocrKey({ ...base, corners: parseCorners(serializeCorners(stored)) })).toBe(ocrKey({ ...base, corners: stored }));
+  });
+
+  it('preserves bit-identical v1 hash for default languages and invalidates on non-default languages', () => {
+    expect(ocrKey(base, DEFAULT_OCR_LANGUAGES)).toBe('7b599755');
+    expect(ocrKey(base, ['en-US', 'de-DE'])).toBe('7b599755');
+    expect(ocrKey(base, ['  de-DE ', 'en-US', 'de-DE'])).toBe('7b599755');
+    expect(ocrKey(base, [])).toBe('7b599755');
+    expect(ocrKey({ ...base, corners: quad, rotation: 90 }, ['de-DE', 'en-US'])).toBe('ec4252eb');
+
+    const frKey = ocrKey(base, ['fr-FR', 'en-US']);
+    expect(frKey).not.toBe('7b599755');
+    expect(ocrKey(base, ['en-US', 'fr-FR'])).toBe(frKey);
+    expect(ocrKey(base, ['de-DE'])).not.toBe('7b599755');
+    expect(ocrKey(base, ['de-DE', 'en-US', 'fr-FR'])).not.toBe('7b599755');
+
+    expect(normalizeOcrLanguages(['  fr-FR ', 'en-US', 'fr-FR', ''])).toEqual(['fr-FR', 'en-US']);
+    expect(canonicalOcrLanguages(['fr-FR', 'en-US'])).toEqual(['en-US', 'fr-FR']);
   });
 });
 

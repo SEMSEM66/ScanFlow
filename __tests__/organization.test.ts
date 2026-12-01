@@ -10,6 +10,7 @@ import {
   normalizeTagList,
   parseTags,
   serializeTags,
+  suggestTagsFromOcr,
   TRASH_RETENTION_DAYS,
   TRASH_RETENTION_MS,
 } from '../src/utils/organization';
@@ -112,5 +113,23 @@ describe('M3 Organization: Deterministic Smart Naming', () => {
     });
     // folder and firstLine are empty, date fallback is used
     expect(title).toBe('2026-11-06');
+  });
+});
+
+describe('M3 Organization: Deterministic Smart Keyword Auto-Tagging (PROD-6)', () => {
+  it('matches all DACH document categories deterministically', () => {
+    expect(suggestTagsFromOcr('Rechnung Nr. 42, IBAN DE89370400440532013000')).toEqual(['Rechnung']);
+    expect(suggestTagsFromOcr('Mietvertrag und Kündigung per Einschreiben')).toEqual(['Vertrag']);
+    expect(suggestTagsFromOcr('Steuerbescheid vom Finanzamt Berlin')).toEqual(['Steuer']);
+    expect(suggestTagsFromOcr('Arztbrief und Rezept für die Apotheke')).toEqual(['Gesundheit']);
+    expect(suggestTagsFromOcr('Allianz Versicherung Police Nr. 9981')).toEqual(['Versicherung']);
+    expect(suggestTagsFromOcr('Kassenbon / Quittung REWE Markt')).toEqual(['Beleg']);
+  });
+
+  it('returns multiple categories in deterministic order and handles empty text', () => {
+    expect(suggestTagsFromOcr('Rechnung vom Arzt für Befund')).toEqual(['Rechnung', 'Gesundheit']);
+    expect(suggestTagsFromOcr('')).toEqual([]);
+    expect(suggestTagsFromOcr(null)).toEqual([]);
+    expect(suggestTagsFromOcr('Hallo Welt ohne Schlüsselwörter')).toEqual([]);
   });
 });

@@ -11,6 +11,39 @@ import type { OcrBox, OcrLine, OcrWord } from './types';
 /** Bump when the recognition setup changes so all pages are recognized again. */
 export const OCR_VERSION = 1;
 
+/** Default Apple Vision recognition languages in priority order. */
+export const DEFAULT_OCR_LANGUAGES: readonly string[] = ['de-DE', 'en-US'];
+
+/** Normalizes a language list (trims, drops empty entries, deduplicates preserving order; falls back to default). */
+export function normalizeOcrLanguages(languages?: readonly string[] | null): string[] {
+  if (!Array.isArray(languages)) return [...DEFAULT_OCR_LANGUAGES];
+  const seen = new Set<string>();
+  const out: string[] = [];
+  for (const raw of languages) {
+    if (typeof raw !== 'string') continue;
+    const lang = raw.trim();
+    if (!lang || seen.has(lang)) continue;
+    seen.add(lang);
+    out.push(lang);
+  }
+  return out.length > 0 ? out : [...DEFAULT_OCR_LANGUAGES];
+}
+
+/** Sorted canonical language IDs used for staleness-key comparison. */
+export function canonicalOcrLanguages(languages?: readonly string[] | null): string[] {
+  return normalizeOcrLanguages(languages).sort();
+}
+
+const DEFAULT_CANONICAL_LANGUAGES = canonicalOcrLanguages(DEFAULT_OCR_LANGUAGES);
+
+function isDefaultLanguageSet(canonical: readonly string[]): boolean {
+  if (canonical.length !== DEFAULT_CANONICAL_LANGUAGES.length) return false;
+  for (let i = 0; i < canonical.length; i++) {
+    if (canonical[i] !== DEFAULT_CANONICAL_LANGUAGES[i]) return false;
+  }
+  return true;
+}
+
 /** What the recognized text depends on (filter / adjustments / page format do not change text or normalized positions). */
 export interface OcrSourceState {
   originalUri: string;
@@ -18,9 +51,22 @@ export interface OcrSourceState {
   rotation: Rotation;
 }
 
-/** Staleness key of a page's text: changes with retake, crop or rotation. */
-export function ocrKey(s: OcrSourceState): string {
-  return fnv1a(JSON.stringify([OCR_VERSION, s.originalUri, serializeCorners(s.corners), s.rotation]));
+/**
+ * Staleness key of a page's text: changes with retake, crop, rotation, or
+ * non-default OCR language selection.
+ *
+ * Backward-compat invariant: when `languages` is omitted or canonically equals
+ * the default `['de-DE', 'en-US']`, returns the exact bit-identical v1 hash.
+ */
+export function ocrKey(s: OcrSourceState, languages?: readonly string[] | null): string {
+  const base: unknown[] = [OCR_VERSION, s.originalUri, serializeCorners(s.corners), s.rotation];
+  if (languages !== undefined && languages !== null) {
+    const canonical = canonicalOcrLanguages(languages);
+    if (!isDefaultLanguageSet(canonical)) {
+      base.push(canonical);
+    }
+  }
+  return fnv1a(JSON.stringify(base));
 }
 
 // ── Plain text ────────────────────────────────────────────────────────
