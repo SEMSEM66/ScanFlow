@@ -61,8 +61,10 @@ describe('Unified Reduce-Motion utility (src/utils/motion.ts)', () => {
       selectionAsync: jest.fn(async () => {}),
     }));
 
-    const motion = await import('../src/utils/motion');
-    const { haptics } = await import('../src/utils/haptics');
+    // eslint-disable-next-line @typescript-eslint/no-require-imports
+    const motion = require('../src/utils/motion') as typeof import('../src/utils/motion');
+    // eslint-disable-next-line @typescript-eslint/no-require-imports
+    const { haptics } = require('../src/utils/haptics') as typeof import('../src/utils/haptics');
 
     // Wait for initial async isReduceMotionEnabled() promise to settle
     await Promise.resolve();
