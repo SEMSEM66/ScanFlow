@@ -3,6 +3,7 @@ import * as FileSystem from 'expo-file-system/legacy';
 import * as SecureStore from 'expo-secure-store';
 import { ScanFlowOcr } from '../../modules/scanflow-ocr';
 import { base64ToUint8, extractPdfTextFromBytes, type DocxPageInput } from '../docx';
+import { redactOcrLines } from '../ocr/redaction';
 import { OcrScheduler, type OcrCandidate, type OcrEvent } from '../ocr/scheduler';
 import { ocrKey, pageText } from '../ocr/text';
 import type { OcrLine, PageTextRecord } from '../ocr/types';
@@ -25,6 +26,9 @@ import { storageService } from './StorageService';
  */
 
 const ENABLED_KEY = 'scanflow_ocr_enabled';
+const CONFIG_OPTS: SecureStore.SecureStoreOptions = {
+  keychainAccessible: SecureStore.AFTER_FIRST_UNLOCK_THIS_DEVICE_ONLY,
+};
 export const OCR_ENGINE = 'apple-vision';
 /** Recognition languages in priority order. */
 export const OCR_LANGUAGES = ['de-DE', 'en-US'];
@@ -33,7 +37,18 @@ export const OCR_MIN_TEXT_HEIGHT = 0.008;
 
 type Listener = (event: OcrEvent) => void;
 
-type PageState = Pick<DocumentPage, 'id' | 'originalUri' | 'proxyUri' | 'corners' | 'rotation' | 'filter' | 'pageFormat' | 'adjustments'>;
+type PageState = Pick<
+  DocumentPage,
+  | 'id'
+  | 'originalUri'
+  | 'proxyUri'
+  | 'corners'
+  | 'rotation'
+  | 'filter'
+  | 'pageFormat'
+  | 'adjustments'
+  | 'annotations'
+>;
 
 export const ocrKeyOf = (p: Pick<DocumentPage, 'originalUri' | 'corners' | 'rotation'>) =>
   ocrKey({ originalUri: p.originalUri, corners: p.corners, rotation: p.rotation });
@@ -67,7 +82,7 @@ export class OcrService {
   async isEnabled(): Promise<boolean> {
     if (this.enabled === null) {
       try {
-        this.enabled = (await SecureStore.getItemAsync(ENABLED_KEY)) !== 'false';
+        this.enabled = (await SecureStore.getItemAsync(ENABLED_KEY, CONFIG_OPTS)) !== 'false';
       } catch {
         this.enabled = true;
       }
@@ -78,7 +93,7 @@ export class OcrService {
   async setEnabled(value: boolean): Promise<void> {
     this.enabled = value;
     try {
-      await SecureStore.setItemAsync(ENABLED_KEY, value ? 'true' : 'false');
+      await SecureStore.setItemAsync(ENABLED_KEY, value ? 'true' : 'false', CONFIG_OPTS);
     } catch (err) {
       console.warn('[OcrService] Could not save the OCR setting:', err);
     }
@@ -151,13 +166,24 @@ export class OcrService {
   /** Up-to-date stored text of the given pages of a document (by page id). */
   async textForDocument(
     documentId: string,
-    pages: Pick<DocumentPage, 'id' | 'originalUri' | 'corners' | 'rotation'>[]
+    pages: Pick<DocumentPage, 'id' | 'originalUri' | 'corners' | 'rotation' | 'annotations'>[]
   ): Promise<Map<string, PageTextRecord>> {
     const stored = await pageTextRepository.getForDocument(documentId);
     const fresh = new Map<string, PageTextRecord>();
     for (const p of pages) {
       const r = stored.get(p.id);
-      if (r && r.key === ocrKeyOf(p)) fresh.set(p.id, r);
+      if (r && r.key === ocrKeyOf(p)) {
+        if (p.annotations && p.annotations.some((a) => a.type === 'redaction')) {
+          const redacted = redactOcrLines(r.lines, p.annotations);
+          fresh.set(p.id, {
+            ...r,
+            lines: redacted,
+            text: pageText(redacted),
+          });
+        } else {
+          fresh.set(p.id, r);
+        }
+      }
     }
     return fresh;
   }
@@ -170,11 +196,17 @@ export class OcrService {
   async linesForExport(page: PageState): Promise<OcrLine[] | null> {
     const key = ocrKeyOf(page);
     const stored = await pageTextRepository.get(page.id);
-    if (stored && stored.key === key) return stored.lines;
-    if (!this.available || !(await this.isEnabled())) return null;
-    const lines = await this.recognize(page);
-    await this.saveIfCurrent(page.id, key, lines);
-    return lines;
+    let lines: OcrLine[] | null = null;
+    if (stored && stored.key === key) {
+      lines = stored.lines;
+    } else if (this.available && (await this.isEnabled())) {
+      lines = await this.recognize(page);
+      await this.saveIfCurrent(page.id, key, lines);
+    }
+    if (!lines) return null;
+    return page.annotations && page.annotations.some((a) => a.type === 'redaction')
+      ? redactOcrLines(lines, page.annotations)
+      : lines;
   }
 
   /**
@@ -184,11 +216,17 @@ export class OcrService {
   async linesForWordExport(page: PageState): Promise<OcrLine[] | null> {
     const key = ocrKeyOf(page);
     const stored = await pageTextRepository.get(page.id);
-    if (stored && stored.key === key) return stored.lines;
-    if (!this.available) return null;
-    const lines = await this.recognize(page);
-    await this.saveIfCurrent(page.id, key, lines);
-    return lines;
+    let lines: OcrLine[] | null = null;
+    if (stored && stored.key === key) {
+      lines = stored.lines;
+    } else if (this.available) {
+      lines = await this.recognize(page);
+      await this.saveIfCurrent(page.id, key, lines);
+    }
+    if (!lines) return null;
+    return page.annotations && page.annotations.some((a) => a.type === 'redaction')
+      ? redactOcrLines(lines, page.annotations)
+      : lines;
   }
 
   /**
@@ -267,8 +305,23 @@ export class OcrService {
   private async processCandidate(c: OcrCandidate): Promise<void> {
     const page = await documentRepository.getPage(c.pageId);
     if (!page) return; // deleted meanwhile
+    const docData = await documentRepository.getById(page.documentId);
+    if (!docData || docData.document.deletedAt) return; // deleted or trashed
+
     const key = ocrKeyOf(page);
-    const lines = await this.recognize(page);
+    let lines: OcrLine[];
+    try {
+      lines = await this.recognize(page);
+    } catch (err) {
+      // Re-check page existence and non-trashed status on error
+      // so deleted/trashed pages don't trip maxConsecutiveFailures (SKEP-2)
+      const stillPage = await documentRepository.getPage(c.pageId);
+      const stillDocData = stillPage ? await documentRepository.getById(stillPage.documentId) : null;
+      if (!stillPage || !stillDocData || stillDocData.document.deletedAt) {
+        return;
+      }
+      throw err;
+    }
     await this.saveIfCurrent(page.id, key, lines);
   }
 
@@ -279,7 +332,11 @@ export class OcrService {
     if (!now || ocrKeyOf(now) !== key) return;
     await pageTextRepository.save(pageId, { key, engine: OCR_ENGINE, languages: OCR_LANGUAGES, lines });
     if (now.pageNumber === 1 && lines.length > 0) {
-      void smartNamingService.onPageOcrCompleted(now.documentId, 1, pageText(lines));
+      try {
+        await smartNamingService.onPageOcrCompleted(now.documentId, 1, pageText(lines));
+      } catch (err) {
+        console.warn('[OcrService] smartNaming onPageOcrCompleted failed:', err);
+      }
     }
   }
 

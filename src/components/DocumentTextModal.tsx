@@ -5,11 +5,17 @@ import * as Clipboard from 'expo-clipboard';
 import { corner, hairline, radius, useTheme } from '../theme';
 import { Button, Card, Chip, Icon } from './ui';
 import { useTranslation } from '../i18n';
+import { isUnlocked } from '../entitlements';
 import { documentRepository } from '../services/DocumentRepository';
 import { ocrService } from '../services/OcrService';
 import { documentText } from '../ocr/text';
 import type { PageTextRecord } from '../ocr/types';
 import type { Document, DocumentPage } from '../types';
+import { haptics } from '../utils/haptics';
+import {
+  extractInvoiceData,
+  hasDetectedInvoiceData,
+} from '../utils/invoiceExtractor';
 
 interface DocumentTextModalProps {
   document: Pick<Document, 'id' | 'title'> | null;
@@ -72,6 +78,12 @@ export const DocumentTextModal: React.FC<DocumentTextModalProps> = ({ document, 
   const pageLabel = (index: number) => formatString(t.ocr.pageLabel, { page: index + 1 });
   const allText = documentText(pages.map((p, i) => ({ label: pageLabel(i), text: texts.get(p.id)?.text })));
 
+  const invoiceData = React.useMemo(() => {
+    if (!isUnlocked('ocr_search') || !allText) return null;
+    const extracted = extractInvoiceData(allText);
+    return hasDetectedInvoiceData(extracted) ? extracted : null;
+  }, [allText]);
+
   const copy = async (id: string, text: string) => {
     try {
       await Clipboard.setStringAsync(text);
@@ -80,6 +92,18 @@ export const DocumentTextModal: React.FC<DocumentTextModalProps> = ({ document, 
       copiedTimer.current = setTimeout(() => setCopied(null), 1600);
     } catch (err) {
       console.warn('[DocumentTextModal] copy failed', err);
+    }
+  };
+
+  const copyInvoiceField = async (id: string, value: string) => {
+    try {
+      await Clipboard.setStringAsync(value);
+      void haptics.success();
+      setCopied(id);
+      if (copiedTimer.current) clearTimeout(copiedTimer.current);
+      copiedTimer.current = setTimeout(() => setCopied(null), 1600);
+    } catch (err) {
+      console.warn('[DocumentTextModal] copy invoice field failed', err);
     }
   };
 
@@ -143,6 +167,67 @@ export const DocumentTextModal: React.FC<DocumentTextModalProps> = ({ document, 
     );
   };
 
+  const renderInvoiceSummary = () => {
+    if (!invoiceData) return null;
+    return (
+      <Card contentStyle={styles.invoiceCard}>
+        <View style={styles.invoiceHeader}>
+          <Icon name="doc.plaintext" size={18} color={colors.primary} />
+          <Text style={[typography.headline, { color: colors.textPrimary, marginLeft: 8 }]}>
+            {t.ocr.invoiceDataDetected}
+          </Text>
+        </View>
+        <View style={styles.chipsRow}>
+          {invoiceData.ibanFormatted ? (
+            <Chip
+              onPress={() => copyInvoiceField('iban', invoiceData.iban!)}
+              icon={copied === 'iban' ? 'checkmark' : 'doc.on.doc'}
+              label={`${t.ocr.iban}: ${invoiceData.ibanFormatted}`}
+              tint={colors.primary}
+              accessibilityLabel={formatString(t.ocr.copyField, { label: t.ocr.iban })}
+            />
+          ) : null}
+          {invoiceData.bic ? (
+            <Chip
+              onPress={() => copyInvoiceField('bic', invoiceData.bic!)}
+              icon={copied === 'bic' ? 'checkmark' : 'doc.on.doc'}
+              label={`${t.ocr.bic}: ${invoiceData.bic}`}
+              tint={colors.primary}
+              accessibilityLabel={formatString(t.ocr.copyField, { label: t.ocr.bic })}
+            />
+          ) : null}
+          {invoiceData.totalAmount ? (
+            <Chip
+              onPress={() => copyInvoiceField('amount', invoiceData.totalAmount!)}
+              icon={copied === 'amount' ? 'checkmark' : 'doc.on.doc'}
+              label={`${t.ocr.totalAmount}: ${invoiceData.totalAmount}`}
+              tint={colors.primary}
+              accessibilityLabel={formatString(t.ocr.copyField, { label: t.ocr.totalAmount })}
+            />
+          ) : null}
+          {invoiceData.invoiceNumber ? (
+            <Chip
+              onPress={() => copyInvoiceField('invNum', invoiceData.invoiceNumber!)}
+              icon={copied === 'invNum' ? 'checkmark' : 'doc.on.doc'}
+              label={`${t.ocr.invoiceNumber}: ${invoiceData.invoiceNumber}`}
+              tint={colors.primary}
+              accessibilityLabel={formatString(t.ocr.copyField, { label: t.ocr.invoiceNumber })}
+            />
+          ) : null}
+          {invoiceData.dueDate ? (
+            <Chip
+              onPress={() => copyInvoiceField('due', invoiceData.dueDate!)}
+              icon={copied === 'due' ? 'checkmark' : 'doc.on.doc'}
+              label={`${t.ocr.dueDate}: ${invoiceData.dueDate}`}
+              tint={colors.primary}
+              accessibilityLabel={formatString(t.ocr.copyField, { label: t.ocr.dueDate })}
+            />
+          ) : null}
+        </View>
+      </Card>
+    );
+  };
+
   return (
     <SafeAreaView style={styles.container} edges={['bottom', 'left', 'right']}>
         <View style={[styles.header, { borderBottomColor: colors.borderLight }]}>
@@ -194,6 +279,7 @@ export const DocumentTextModal: React.FC<DocumentTextModalProps> = ({ document, 
             data={pages}
             keyExtractor={(p) => p.id}
             renderItem={renderPage}
+            ListHeaderComponent={renderInvoiceSummary}
             contentContainerStyle={styles.list}
             extraData={[texts, copied, enabled]}
             contentInsetAdjustmentBehavior="automatic"
@@ -267,6 +353,20 @@ const styles = StyleSheet.create({
   statusRow: {
     flexDirection: 'row',
     alignItems: 'center',
+  },
+  invoiceCard: {
+    padding: 14,
+    marginBottom: 12,
+  },
+  invoiceHeader: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    marginBottom: 10,
+  },
+  chipsRow: {
+    flexDirection: 'row',
+    flexWrap: 'wrap',
+    gap: 8,
   },
   footer: {
     borderTopWidth: hairline,

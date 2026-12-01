@@ -3,7 +3,7 @@ import type { RgbaImage } from './types';
 
 type SkiaApi = typeof Skia;
 
-export type AnnotationType = 'signature' | 'text' | 'date_stamp' | 'pen' | 'highlighter';
+export type AnnotationType = 'signature' | 'text' | 'date_stamp' | 'pen' | 'highlighter' | 'redaction';
 
 export interface StrokePoint {
   /** Normalized x coordinate (0..1) inside the annotation box (or page for freehand). */
@@ -53,7 +53,7 @@ export interface SavedSignature {
   createdAt: number;
 }
 
-const VALID_TYPES = new Set<AnnotationType>(['signature', 'text', 'date_stamp', 'pen', 'highlighter']);
+const VALID_TYPES = new Set<AnnotationType>(['signature', 'text', 'date_stamp', 'pen', 'highlighter', 'redaction']);
 
 const clamp = (v: unknown, lo: number, hi: number, fallback: number): number =>
   typeof v === 'number' && Number.isFinite(v) ? Math.min(hi, Math.max(lo, v)) : fallback;
@@ -224,11 +224,11 @@ export function normalizeAnnotation(raw: unknown): PageAnnotation | null {
   const x = round4(clamp(r.x, 0, 1 - width, 0.1));
   const y = round4(clamp(r.y, 0, 1 - height, 0.1));
   const rotation = round4(clamp(r.rotation, -180, 180, 0));
-  const defaultOpacity = type === 'highlighter' ? 0.38 : 1;
-  const opacity = round4(clamp(r.opacity, 0.1, 1, defaultOpacity));
+  const defaultOpacity = type === 'redaction' ? 1 : type === 'highlighter' ? 0.38 : 1;
+  const opacity = type === 'redaction' ? 1 : round4(clamp(r.opacity, 0.1, 1, defaultOpacity));
   const defaultColor =
-    type === 'highlighter' ? '#FFDF00' : type === 'signature' ? '#0B2E6B' : '#111111';
-  const color = normalizeHexColor(r.color, defaultColor);
+    type === 'redaction' ? '#000000' : type === 'highlighter' ? '#FFDF00' : type === 'signature' ? '#0B2E6B' : '#111111';
+  const color = type === 'redaction' ? '#000000' : normalizeHexColor(r.color, defaultColor);
 
   const ann: PageAnnotation = {
     id,
@@ -242,7 +242,9 @@ export function normalizeAnnotation(raw: unknown): PageAnnotation | null {
     opacity,
   };
 
-  if (type === 'signature' || type === 'pen' || type === 'highlighter') {
+  if (type === 'redaction') {
+    // Redaction is a solid opaque rectangle, no strokes or text required
+  } else if (type === 'signature' || type === 'pen' || type === 'highlighter') {
     const strokes = normalizeStrokeList(r.strokes);
     if (strokes.length > 0) ann.strokes = strokes;
     if (typeof r.strokeWidth === 'number') {
@@ -394,6 +396,18 @@ export function drawPageAnnotations(
     canvas.translate(boxX, boxY);
 
     const rgba = hexToRgbaFloat(ann.color, ann.opacity);
+
+    if (ann.type === 'redaction') {
+      const paint = Skia.Paint();
+      paint.setColor(Skia.Color([0, 0, 0, 1]));
+      paint.setAntiAlias(true);
+      paint.setStyle(0 as never); // Fill = 0
+      const expand = Math.ceil(1.5);
+      canvas.drawRect(
+        Skia.XYWHRect(-expand, -expand, boxW + expand * 2, boxH + expand * 2),
+        paint
+      );
+    }
 
     if (ann.imagePngBase64) {
       try {

@@ -10,7 +10,7 @@ import { serializeAnnotations, type PageAnnotation } from './annotations';
  */
 
 /** Bump when the rendering maths change so cached previews are re-rendered. */
-export const RENDER_VERSION = 2;
+export const RENDER_VERSION = 3;
 
 export function parseCorners(json: string | null | undefined): Quad | null {
   if (!json) return null;
@@ -77,7 +77,9 @@ export function normalizeFilter(v: unknown): FilterType {
 }
 
 export function normalizePageFormat(v: unknown): PageFormat {
-  return v === 'a4' || v === 'letter' ? v : 'auto';
+  return v === 'a4' || v === 'a5' || v === 'a3' || v === 'letter' || v === 'legal'
+    ? (v as PageFormat)
+    : 'auto';
 }
 
 export interface RenderState {
