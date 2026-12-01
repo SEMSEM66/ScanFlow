@@ -1,4 +1,4 @@
-import React, { useState, useCallback, useRef } from 'react';
+import React, { useState, useCallback, useEffect, useRef } from 'react';
 import {
   View,
   Text,
@@ -62,6 +62,15 @@ export default function LibraryScreen() {
 
   // Search debounce ref (150ms typing debounce, 0ms on clear and focus)
   const searchDebounceTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
+
+  useEffect(() => {
+    return () => {
+      if (searchDebounceTimer.current) {
+        clearTimeout(searchDebounceTimer.current);
+        searchDebounceTimer.current = null;
+      }
+    };
+  }, []);
 
   const handleSearchChange = (text: string) => {
     if (searchDebounceTimer.current) {
@@ -712,6 +721,12 @@ export default function LibraryScreen() {
               } else {
                 setActiveDocForAction(item);
               }
+            }}
+            onToggleFavorite={() => {
+              void documentRepository.toggleFavorite(item.id).then(() => loadData());
+            }}
+            onDelete={() => {
+              void handleDeleteDocument(item);
             }}
           />
         )}

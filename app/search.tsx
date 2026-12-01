@@ -1,4 +1,4 @@
-import React, { useCallback, useRef, useState } from 'react';
+import React, { useCallback, useEffect, useRef, useState } from 'react';
 import { ActivityIndicator, FlatList, StyleSheet, Text, TextInput, TouchableOpacity, View } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { Icon, type IconName } from '../src/components/ui/Icon';
@@ -37,9 +37,23 @@ export default function SearchScreen() {
   // Every keystroke starts a search – only the newest one may update the list
   const loadSeq = useRef(0);
   const debounceTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const queryRef = useRef(query);
+
+  useEffect(() => {
+    queryRef.current = query;
+  }, [query]);
+
+  useEffect(() => {
+    return () => {
+      if (debounceTimer.current) {
+        clearTimeout(debounceTimer.current);
+        debounceTimer.current = null;
+      }
+    };
+  }, []);
 
   const search = useCallback(async (searchQuery?: string) => {
-    const textToSearch = (searchQuery !== undefined ? searchQuery : query).trim();
+    const textToSearch = (searchQuery !== undefined ? searchQuery : queryRef.current).trim();
     const seq = ++loadSeq.current;
     if (textToSearch.length === 0) return; // cleared: a running search is dropped
     try {
@@ -65,15 +79,15 @@ export default function SearchScreen() {
       console.error('[SearchScreen] Search failed:', err);
       if (seq === loadSeq.current) setResults({ documents: [], snippets: new Map(), folderNames: new Map() });
     }
-  }, [query]);
+  }, []);
 
-  // Search on every change and when the tab is shown again (documents renamed, moved or deleted meanwhile) - 0ms immediate
+  // Re-run search when the tab is shown again (documents renamed, moved or deleted meanwhile) - 0ms immediate
   useFocusEffect(
     useCallback(() => {
-      if (query.trim().length > 0) {
-        search();
+      if (queryRef.current.trim().length > 0) {
+        void search();
       }
-    }, [search, query])
+    }, [search])
   );
 
   // While searching: show hits as soon as the text of a new page is recognized
@@ -81,12 +95,13 @@ export default function SearchScreen() {
     useCallback(() => {
       if (!isSearching) return undefined;
       return ocrService.subscribe((e) => {
-        if (e.type === 'page' && e.ok) search();
+        if (e.type === 'page' && e.ok) void search();
       });
     }, [isSearching, search])
   );
 
   const changeQuery = (text: string) => {
+    queryRef.current = text;
     setQuery(text);
     if (debounceTimer.current) {
       clearTimeout(debounceTimer.current);
@@ -94,12 +109,13 @@ export default function SearchScreen() {
     }
     const cleanText = text.trim();
     if (cleanText.length === 0) {
-      // Immediate 0ms clear
+      // Immediate 0ms clear — invalidate any in-flight search
+      ++loadSeq.current;
       setResults(null);
     } else {
       // 150ms typing-only debounce
       debounceTimer.current = setTimeout(() => {
-        search(text);
+        void search(text);
       }, 150);
     }
   };
