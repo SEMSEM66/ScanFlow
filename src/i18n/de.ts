@@ -272,6 +272,12 @@ export const de = {
     scannerUnavailable: 'Der iOS-Dokumentenscanner ist auf diesem Gerät nicht verfügbar – ScanFlow verwendet die eigene Kamera.',
     storedDocuments: 'Gespeicherte Dokumente',
     storageUsed: 'Speicherbelegung',
+    storageOriginals: 'Originale',
+    storagePreviewsCache: 'Vorschauen & Cache',
+    storageTrash: 'Papierkorb',
+    ocrLanguagesTitle: 'Erkennungssprachen',
+    ocrLanguagesHint: 'Bestimmt, welche Sprachen Apple Vision bevorzugt erkennt.',
+    ocrLanguagesAtLeastOne: 'Mindestens eine Sprache muss ausgewählt bleiben.',
   },
   security: {
     section: 'Sicherheit & Datenschutz',
@@ -588,6 +594,10 @@ export const de = {
     restoreFailed: 'Die Backup-Datei konnte nicht wiederhergestellt werden.',
     createFailed: 'Die Datensicherung konnte nicht erstellt werden.',
     inspectFailed: 'Ungültiges ScanFlow-Backup.',
+    lastBackupLabel: 'Letztes Backup',
+    lastBackupNever: 'Noch kein Backup',
+    reminderNever: 'Tipp: Sie haben {{count}} Dokumente – erstellen Sie ein Offline-Backup.',
+    reminderStale: 'Letztes Backup vor {{days}} Tagen – Zeit für eine aktuelle Sicherung.',
   },
   quickActions: {
     scanDocument: 'Dokument scannen',
