@@ -109,5 +109,8 @@ export interface DocumentFilterOptions {
   searchQuery?: string;
   tag?: string | null;
   favoritesOnly?: boolean;
+  unfiledOnly?: boolean;
+  untaggedOnly?: boolean;
+  sinceTimestamp?: number;
   sortBy?: 'date_desc' | 'date_asc' | 'title_asc' | 'title_desc';
 }

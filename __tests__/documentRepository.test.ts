@@ -282,3 +282,171 @@ describe('search snippets (PROD-2 / SKEP-2)', () => {
     expect((await pageTextRepository.snippets([doc.id], 'rechnung')).size).toBe(0); // OLD CODE: trashed text leaked
   });
 });
+
+describe('QA3-1: OCR text copying preserves non-default languages', () => {
+  const CUSTOM_LANGS = ['de-DE', 'fr-FR'];
+
+  async function saveCustomOcr(page: Awaited<ReturnType<typeof pagesOf>>[number], text: string) {
+    await pageTextRepository.save(page.id, {
+      key: ocrKey(page, CUSTOM_LANGS),
+      engine: 'apple-vision',
+      languages: CUSTOM_LANGS,
+      lines: [{ text, confidence: 1, box: { x: 0, y: 0, w: 1, h: 0.1 }, words: [] }],
+    });
+  }
+
+  it('duplicate(), mergeDocuments(), and extractPagesToDocument() preserve page_text with [de-DE, fr-FR]', async () => {
+    const docA = await makeDoc('DocA', 2);
+    const docB = await makeDoc('DocB', 1);
+    const [a1, a2] = await pagesOf(docA.id);
+    const [b1] = await pagesOf(docB.id);
+    await saveCustomOcr(a1, 'Facture Alpha');
+    await saveCustomOcr(a2, 'Rechnung Beta');
+    await saveCustomOcr(b1, 'Contrat Gamma');
+
+    // duplicate()
+    const dup = (await documentRepository.duplicate(docA.id))!;
+    const dupPages = await pagesOf(dup.id);
+    expect((await pageTextRepository.get(dupPages[0].id))?.text).toBe('Facture Alpha');
+    expect((await pageTextRepository.get(dupPages[0].id))?.languages).toEqual(CUSTOM_LANGS);
+    expect((await pageTextRepository.get(dupPages[0].id))?.key).toBe(ocrKey(dupPages[0], CUSTOM_LANGS));
+    expect((await pageTextRepository.get(dupPages[1].id))?.text).toBe('Rechnung Beta');
+
+    // mergeDocuments()
+    const merged = (await documentRepository.mergeDocuments([docA.id, docB.id], 'Merged'))!;
+    const mergedPages = await pagesOf(merged.id);
+    expect(mergedPages).toHaveLength(3);
+    expect((await pageTextRepository.get(mergedPages[0].id))?.text).toBe('Facture Alpha');
+    expect((await pageTextRepository.get(mergedPages[2].id))?.text).toBe('Contrat Gamma');
+    expect((await pageTextRepository.get(mergedPages[2].id))?.key).toBe(ocrKey(mergedPages[2], CUSTOM_LANGS));
+
+    // extractPagesToDocument()
+    const extracted = (await documentRepository.extractPagesToDocument(docA.id, [a2.id], 'Extracted'))!;
+    const extPages = await pagesOf(extracted.id);
+    expect(extPages).toHaveLength(1);
+    expect((await pageTextRepository.get(extPages[0].id))?.text).toBe('Rechnung Beta');
+    expect((await pageTextRepository.get(extPages[0].id))?.key).toBe(ocrKey(extPages[0], CUSTOM_LANGS));
+  });
+});
+
+describe('PROD3-3: duplicatePage and batchUpdatePages', () => {
+  it('duplicatePage() clones files independently at pageNumber + 1, renumbers, preserves OCR, and refreshes summary', async () => {
+    const doc = await makeDoc('Multi', 3);
+    const [p1, p2, p3] = await pagesOf(doc.id);
+    const langs = ['de-DE', 'fr-FR'];
+    await pageTextRepository.save(p1.id, {
+      key: ocrKey(p1, langs),
+      engine: 'apple-vision',
+      languages: langs,
+      lines: [{ text: 'Seite Eins', confidence: 1, box: { x: 0, y: 0, w: 1, h: 0.1 }, words: [] }],
+    });
+
+    const copy = (await documentRepository.duplicatePage(p1.id))!;
+    expect(copy).not.toBeNull();
+    expect(copy.pageNumber).toBe(2);
+    expect(copy.originalUri).not.toBe(p1.originalUri);
+    expect(files.has(copy.originalUri)).toBe(true);
+
+    const updatedPages = await pagesOf(doc.id);
+    expect(updatedPages.map((p) => p.id)).toEqual([p1.id, copy.id, p2.id, p3.id]);
+    expect(updatedPages.map((p) => p.pageNumber)).toEqual([1, 2, 3, 4]);
+    expect((await documentRepository.getById(doc.id))!.document.pageCount).toBe(4);
+
+    const copiedOcr = await pageTextRepository.get(copy.id);
+    expect(copiedOcr?.text).toBe('Seite Eins');
+    expect(copiedOcr?.languages).toEqual(langs);
+    expect(copiedOcr?.key).toBe(ocrKey(copy, langs));
+
+    // Deleting copy leaves source page and its file intact (G3 non-destructive independence)
+    await documentRepository.deletePage(copy.id);
+    expect(files.has(p1.originalUri)).toBe(true);
+    expect(files.has(copy.originalUri)).toBe(false);
+    expect((await pagesOf(doc.id)).map((p) => p.id)).toEqual([p1.id, p2.id, p3.id]);
+  });
+
+  it('duplicatePage() returns null for missing page and cleans up cloned files on DB failure', async () => {
+    expect(await documentRepository.duplicatePage('missing-page')).toBeNull();
+
+    const doc = await makeDoc('FailDup', 1);
+    const [p1] = await pagesOf(doc.id);
+    const filesBefore = files.size;
+    env.copyCalls = 0;
+    env.failCopyOnCall = 1;
+    await expect(documentRepository.duplicatePage(p1.id)).rejects.toThrow('disk full');
+    expect(files.size).toBe(filesBefore);
+    expect((await pagesOf(doc.id)).length).toBe(1);
+  });
+
+  it('batchUpdatePages() updates filter without purging OCR, and purges page_text only when rotation changes', async () => {
+    const doc = await makeDoc('Batch', 3);
+    const [p1, p2, p3] = await pagesOf(doc.id);
+    await saveText(p1.id, ocrKey(p1));
+    await saveText(p2.id, ocrKey(p2));
+    await saveText(p3.id, ocrKey(p3));
+    for (const p of [p1, p2, p3]) {
+      await documentRepository.setPreview(p.id, seed(`prev_${p.id}.jpg`), 'rk');
+    }
+
+    // Filter update keeps OCR text intact
+    await documentRepository.batchUpdatePages(doc.id, [p1.id, p2.id], { filter: 'magicColor' });
+    const afterFilter = await pagesOf(doc.id);
+    expect(afterFilter[0].filter).toBe('magicColor');
+    expect(afterFilter[1].filter).toBe('magicColor');
+    expect(afterFilter[2].filter).toBe('original');
+    expect(afterFilter[0].renderKey).toBeNull();
+    expect(textCount(p1.id)).toBe(1);
+    expect(textCount(p2.id)).toBe(1);
+
+    // Rotation update to 0 (unchanged) keeps OCR text; rotation change to 90 purges OCR text for selected pages only
+    await documentRepository.batchUpdatePages(doc.id, [p1.id], { rotation: 0 });
+    expect(textCount(p1.id)).toBe(1);
+
+    await documentRepository.batchUpdatePages(doc.id, [p1.id, p2.id], { rotation: 90 });
+    const afterRot = await pagesOf(doc.id);
+    expect(afterRot[0].rotation).toBe(90);
+    expect(afterRot[1].rotation).toBe(90);
+    expect(afterRot[2].rotation).toBe(0);
+    expect(textCount(p1.id)).toBe(0);
+    expect(textCount(p2.id)).toBe(0);
+    expect(textCount(p3.id)).toBe(1);
+  });
+});
+
+describe('PROD3-4: smart library filter options', () => {
+  it('filters by unfiledOnly, untaggedOnly, sinceTimestamp, and composes with Trash/favorites/search', async () => {
+    db.raw.exec("INSERT INTO folders (id, name, created_at, updated_at) VALUES ('folder-1', 'Arbeit', 1, 1)");
+    const dUnfiledUntagged = await makeDoc('Unfiled', 1, { isFavorite: true });
+    const dTagged = await makeDoc('Tagged', 1, { tags: ['Steuer'] });
+    const dFiled = await documentRepository.create({
+      title: 'Filed',
+      folderId: 'folder-1',
+      pages: [{ originalUri: seed('filed.jpg') }],
+    });
+    const dTrashed = await makeDoc('Trashed', 1);
+    await documentRepository.delete(dTrashed.id);
+
+    // Backdate dTagged to test sinceTimestamp
+    const oldTs = Date.now() - 100_000;
+    db.raw.exec(`UPDATE documents SET created_at = ${oldTs} WHERE id = '${dTagged.id}'`);
+
+    const unfiled = await documentRepository.getAll({ unfiledOnly: true });
+    expect(unfiled.map((d) => d.id).sort()).toEqual([dTagged.id, dUnfiledUntagged.id].sort());
+
+    const untagged = await documentRepository.getAll({ untaggedOnly: true });
+    expect(untagged.map((d) => d.id).sort()).toEqual([dFiled.id, dUnfiledUntagged.id].sort());
+
+    const recent = await documentRepository.getAll({ sinceTimestamp: oldTs + 1 });
+    expect(recent.map((d) => d.id)).not.toContain(dTagged.id);
+    expect(recent.map((d) => d.id)).not.toContain(dTrashed.id);
+    expect(recent.map((d) => d.id)).toContain(dUnfiledUntagged.id);
+
+    // Composition: unfiled + untagged + favorite + searchQuery
+    const composed = await documentRepository.getAll({
+      unfiledOnly: true,
+      untaggedOnly: true,
+      favoritesOnly: true,
+      searchQuery: 'Unfiled',
+    });
+    expect(composed.map((d) => d.id)).toEqual([dUnfiledUntagged.id]);
+  });
+});

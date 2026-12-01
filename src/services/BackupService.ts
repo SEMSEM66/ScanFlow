@@ -160,6 +160,8 @@ export class BackupService {
     await this.assertDiskHeadroom(totalBytes);
 
     const ocrLanguages = await ocrService.getLanguages();
+    let pageTextMap: Awaited<ReturnType<typeof pageTextRepository.getAllMap>> | null =
+      await pageTextRepository.getAllMap();
     let processedPages = 0;
     const seenPaths = new Set<string>();
 
@@ -179,7 +181,7 @@ export class BackupService {
         }
 
         // Only text that is current for the page state is exported; stale text must never be blessed.
-        const ocrRec = await pageTextRepository.get(p.id);
+        const ocrRec = pageTextMap.get(p.id);
         const ocrText =
           ocrRec && ocrRec.key === ocrKey(p, ocrLanguages)
             ? {
@@ -226,6 +228,8 @@ export class BackupService {
         pages: pageEntries,
       });
     }
+    pageTextMap.clear();
+    pageTextMap = null;
 
     const exportedAt = Date.now();
     const manifest: BackupManifest = {
@@ -352,14 +356,17 @@ export class BackupService {
     const fileUri = await this.pickBackupFile();
     try {
       const { manifest } = await this.loadArchive(fileUri);
+      let existingIds: Set<string> | null = await documentRepository.getAllIds();
       let existing = 0;
       let trashed = 0;
       let pages = 0;
       for (const d of manifest.documents) {
         pages += d.pages.length;
         if (d.deletedAt) trashed += 1;
-        if (await documentRepository.exists(d.id)) existing += 1;
+        if (existingIds.has(d.id)) existing += 1;
       }
+      existingIds.clear();
+      existingIds = null;
       return {
         fileUri,
         manifest,
@@ -404,8 +411,9 @@ export class BackupService {
     const toRestore: BackupDocumentEntry[] = [];
     let skippedDocuments = 0;
     const seenIds = new Set<string>();
+    let existingIds: Set<string> | null = await documentRepository.getAllIds();
     for (const docEntry of manifest.documents) {
-      if (seenIds.has(docEntry.id) || (await documentRepository.exists(docEntry.id))) {
+      if (seenIds.has(docEntry.id) || existingIds.has(docEntry.id)) {
         skippedDocuments += 1;
         continue;
       }
@@ -417,6 +425,8 @@ export class BackupService {
       }
       toRestore.push(docEntry);
     }
+    existingIds.clear();
+    existingIds = null;
 
     const totalPages = toRestore.reduce((acc, d) => acc + d.pages.length, 0);
     const remainingRefs = new Map<string, number>();

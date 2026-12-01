@@ -504,4 +504,41 @@ describe('SEC2-3 & SEC2-1 backup resilience', () => {
     expect(row.search_text).not.toContain('stromrechnung');
     expect(row.lines).toContain('Stromrechnung');
   });
+
+  it('PERF3-2: uses single batch queries (getAllMap / getAllIds) instead of per-page/per-doc N+1 queries', async () => {
+    const live = await makeDoc('BatchLive', 3);
+    const trashed = await makeDoc('BatchTrashed', 1);
+    await documentRepository.delete(trashed.id);
+    await saveCurrentOcr(live.id);
+
+    const getAllMapSpy = jest.spyOn(pageTextRepository, 'getAllMap');
+    const getPageTextSpy = jest.spyOn(pageTextRepository, 'get');
+    const getAllIdsSpy = jest.spyOn(documentRepository, 'getAllIds');
+    const existsSpy = jest.spyOn(documentRepository, 'exists');
+
+    try {
+      const { uri } = await backupToFile();
+      expect(getAllMapSpy).toHaveBeenCalledTimes(1);
+      expect(getPageTextSpy).not.toHaveBeenCalled();
+
+      env.pickedUri = uri;
+      const inspection = await backupService.pickAndInspectBackup();
+      expect(inspection.existingDocumentCount).toBe(2);
+      expect(inspection.newDocumentCount).toBe(0);
+      expect(inspection.trashedCount).toBe(1);
+      expect(getAllIdsSpy).toHaveBeenCalledTimes(1);
+      expect(existsSpy).not.toHaveBeenCalled();
+
+      const summary = await backupService.restoreBackupZip(uri);
+      expect(summary.skippedDocuments).toBe(2);
+      expect(summary.documentsRestored).toBe(0);
+      expect(getAllIdsSpy).toHaveBeenCalledTimes(2);
+      expect(existsSpy).not.toHaveBeenCalled();
+    } finally {
+      getAllMapSpy.mockRestore();
+      getPageTextSpy.mockRestore();
+      getAllIdsSpy.mockRestore();
+      existsSpy.mockRestore();
+    }
+  });
 });
