@@ -1,6 +1,7 @@
 import { PDFDocument, PDFFont, PDFPage, StandardFonts, degrees, rgb } from 'pdf-lib';
 import { drawTextLayer } from '../ocr/pdfTextLayer';
 import type { OcrLine } from '../ocr/types';
+import { safeWarn } from '../utils/safeLog';
 
 /**
  * PDF builder on pdf-lib (pure JS, works in Expo Go / Hermes and Node).
@@ -68,7 +69,7 @@ export async function buildPdf(
         drawTextLayer(page, textFont, input.text, input.widthPt, input.heightPt);
       } catch (err) {
         // the page stays an image-only page
-        console.warn('[pdf] text layer skipped on page', i + 1, err);
+        safeWarn(`[pdf] text layer skipped on page ${i + 1}`, err);
       }
     }
     if (opts.textLayer) {

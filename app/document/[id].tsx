@@ -25,6 +25,7 @@ import {
   pdfToolkitService,
 } from '../../src/services';
 import { resolveInitialPageIndex } from '../../src/services/PageRenderService';
+import { safeError, safeWarn } from '../../src/utils/safeLog';
 import {
   Adjustments,
   Document,
@@ -176,7 +177,7 @@ export default function DocumentDetailScreen() {
         setSidewaysPageIds((prev) => Array.from(new Set([...prev, ...notice.sidewaysPageIds!])));
       }
     } catch (err) {
-      console.error('[DocumentDetailScreen] Error loading document:', err);
+      safeError('[DocumentDetailScreen] Error loading document:', err);
     } finally {
       if (mounted.current) setLoading(false);
     }
@@ -276,7 +277,7 @@ export default function DocumentDetailScreen() {
             if (!cancelled && updated) replacePage(updated);
           }
         } catch (err) {
-          console.error('[DocumentDetailScreen] render error', err);
+          safeError('[DocumentDetailScreen] render error', err);
           if (!cancelled) Alert.alert(t.common.error, t.filters.renderFailed);
         } finally {
           if (!cancelled && mounted.current) setIsRendering(false);
@@ -288,7 +289,7 @@ export default function DocumentDetailScreen() {
           const th = await imagePipeline.renderThumbnails(page, FILTER_ORDER);
           if (!cancelled && mounted.current) setThumbState({ key: thumbKeyOf(page), map: th });
         } catch (err) {
-          console.warn('[DocumentDetailScreen] thumbnails failed', err);
+          safeWarn('[DocumentDetailScreen] thumbnails failed', err);
         }
       } finally {
         resumeOcr();
@@ -380,7 +381,7 @@ export default function DocumentDetailScreen() {
     try {
       await updateCurrent({ filter: newFilter });
     } catch (err) {
-      console.error('[DocumentDetailScreen] Error applying filter:', err);
+      safeError('[DocumentDetailScreen] Error applying filter:', err);
       Alert.alert(t.common.error, t.filters.filterFailed);
     }
   };
@@ -392,7 +393,7 @@ export default function DocumentDetailScreen() {
       await updateCurrent({ rotation: nextRotation(currentPage.rotation) });
       ocrService.kick(); // the text of a rotated page is recognized again
     } catch (err) {
-      console.error('[DocumentDetailScreen] Rotation error:', err);
+      safeError('[DocumentDetailScreen] Rotation error:', err);
       Alert.alert(t.common.error, t.filters.rotateFailed);
     }
   };
@@ -401,7 +402,7 @@ export default function DocumentDetailScreen() {
     try {
       await updateCurrent({ adjustments: adj });
     } catch (err) {
-      console.error('[DocumentDetailScreen] Adjust error:', err);
+      safeError('[DocumentDetailScreen] Adjust error:', err);
       Alert.alert(t.common.error, t.filters.filterFailed);
     }
   };
@@ -524,7 +525,7 @@ export default function DocumentDetailScreen() {
           },
         ]);
       } catch (err) {
-        console.error('[DocumentDetailScreen] Extract pages failed:', err);
+        safeError('[DocumentDetailScreen] Extract pages failed:', err);
         Alert.alert(t.common.error, t.filters.extractFailed);
       }
     });
@@ -558,7 +559,7 @@ export default function DocumentDetailScreen() {
                   },
                 ]);
               } catch (err) {
-                console.error('[DocumentDetailScreen] Split document failed:', err);
+                safeError('[DocumentDetailScreen] Split document failed:', err);
                 Alert.alert(t.common.error, t.filters.splitFailed);
               }
             }),

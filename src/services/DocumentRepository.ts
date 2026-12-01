@@ -26,6 +26,7 @@ import { planPageExtraction, planPageSplit } from '../db/documentOperations';
 import { ocrKey } from '../ocr/text';
 import { storageService } from './StorageService';
 import { pageTextRepository } from './PageTextRepository';
+import { safeWarn } from '../utils/safeLog';
 
 interface DocumentRow {
   id: string;
@@ -661,7 +662,7 @@ export class DocumentRepository {
         );
       }
     } catch (err) {
-      console.warn('[DocumentRepository] Recognized text not copied:', err);
+      safeWarn('[DocumentRepository] Recognized text not copied:', err);
     }
   }
 

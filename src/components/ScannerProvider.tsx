@@ -12,6 +12,7 @@ import { saveScan, type SavedScan, type ScanTarget } from '../services/ScanImpor
 import { storageService } from '../services/StorageService';
 import { useSafeAnnouncement } from '../utils/accessibility';
 import { shouldShowPermissionPrimer } from '../utils/onboardingState';
+import { safeError, safeWarn } from '../utils/safeLog';
 import { PermissionPrimerModal, type PermissionPrimerKind } from './PermissionPrimerModal';
 import type { LanguageMode } from '../types';
 
@@ -146,7 +147,7 @@ export const ScannerProvider: React.FC<{ children: React.ReactNode }> = ({ child
         if (saved.created) router.push({ pathname: '/document/[id]', params: { id: saved.documentId } });
         return { status: 'saved', scan: saved };
       } catch (err) {
-        console.error('[Scanner] Saving the scan failed:', err);
+        safeError('[Scanner] Saving the scan failed:', err);
         Alert.alert(t.common.error, t.scan.saveFailed);
         return { status: 'failed' };
       } finally {
@@ -196,7 +197,7 @@ export const ScannerProvider: React.FC<{ children: React.ReactNode }> = ({ child
         busyRef.current = false; // double taps now hit documentScanner.isScanning
         pages = await running;
       } catch (err) {
-        console.warn('[Scanner] iOS document scanner failed:', err);
+        safeWarn('[Scanner] iOS document scanner failed:', err);
         offerCamera(target);
         return { status: 'failed' };
       } finally {
@@ -238,7 +239,7 @@ export const ScannerProvider: React.FC<{ children: React.ReactNode }> = ({ child
         if (result.canceled || !result.assets?.length) return { status: 'cancelled' };
         uris = result.assets.map((a) => a.uri);
       } catch (err) {
-        console.error('[Scanner] Photo library import failed:', err);
+        safeError('[Scanner] Photo library import failed:', err);
         Alert.alert(t.common.error, t.scan.importFailed);
         return { status: 'failed' };
       } finally {

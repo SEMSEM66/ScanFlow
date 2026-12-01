@@ -16,6 +16,7 @@ import {
   clearRecentSearches,
   loadRecentSearches,
 } from '../src/utils/recentSearches';
+import { safeError, safeWarn } from '../src/utils/safeLog';
 
 interface SearchResults {
   documents: Document[];
@@ -120,13 +121,13 @@ export default function SearchScreen() {
             term
           );
         } catch (err) {
-          console.warn('[SearchScreen] Could not load text excerpts:', err);
+          safeWarn('[SearchScreen] Could not load text excerpts:', err);
         }
       }
       if (seq !== loadSeq.current) return; // a newer search is already running
       setResults({ documents, snippets, folderNames: new Map(folders.map((f) => [f.id, f.name])) });
     } catch (err) {
-      console.error('[SearchScreen] Search failed:', err);
+      safeError('[SearchScreen] Search failed:', err);
       if (seq === loadSeq.current) setResults({ documents: [], snippets: new Map(), folderNames: new Map() });
     }
   }, []);

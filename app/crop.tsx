@@ -22,6 +22,7 @@ import { useTranslation } from '../src/i18n';
 import { documentRepository, imagePipeline } from '../src/services';
 import { FULL_QUAD, isConvexQuad, polygonArea } from '../src/imaging/geometry';
 import { haptics } from '../src/utils/haptics';
+import { safeError, safeWarn } from '../src/utils/safeLog';
 import type { PageFormat, Point, Quad } from '../src/types';
 
 const HANDLE_SIZE = 44;
@@ -88,7 +89,7 @@ export default function CropScreen() {
           }
         );
       } catch (err) {
-        console.error('[CropScreen] load error', err);
+        safeError('[CropScreen] load error', err);
         if (!cancelled) {
           Alert.alert(
             t.common.error,
@@ -191,7 +192,7 @@ export default function CropScreen() {
         Alert.alert(t.crop.title, t.crop.notDetected);
       }
     } catch (err) {
-      console.warn('[CropScreen] detect failed', err);
+      safeWarn('[CropScreen] detect failed', err);
       void haptics.warning();
       Alert.alert(t.crop.title, t.crop.notDetected);
     } finally {
@@ -213,7 +214,7 @@ export default function CropScreen() {
       void haptics.success();
       router.back();
     } catch (err) {
-      console.error('[CropScreen] save error', err);
+      safeError('[CropScreen] save error', err);
       void haptics.error();
       Alert.alert(t.common.error, t.crop.saveFailed);
       setSaving(false);

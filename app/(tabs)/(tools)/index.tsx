@@ -28,6 +28,7 @@ import {
   storageService,
 } from '../../../src/services';
 import type { Document } from '../../../src/types';
+import { safeError, safeWarn } from '../../../src/utils/safeLog';
 import { useSafeAnnouncement } from '../../../src/utils/accessibility';
 import { haptics } from '../../../src/utils/haptics';
 
@@ -58,7 +59,7 @@ export default function ToolsScreen() {
       const docs = await documentRepository.getAll();
       setDocuments(docs);
     } catch (err) {
-      console.warn('[ToolsScreen] Could not load documents:', err);
+      safeWarn('[ToolsScreen] Could not load documents:', err);
     }
   }, []);
 
@@ -157,7 +158,7 @@ export default function ToolsScreen() {
       );
       await exportService.shareDocument(docxUri, 'docx', t.export.shareTitle);
     } catch (err) {
-      console.error('[ToolsScreen] PDF to Word conversion failed:', err);
+      safeError('[ToolsScreen] PDF to Word conversion failed:', err);
       Alert.alert(t.common.error, t.tools.conversionFailed);
     } finally {
       if (pickedUri) {
@@ -228,7 +229,7 @@ export default function ToolsScreen() {
 
       await exportService.shareDocument(docxUri, 'docx', t.export.shareTitle);
     } catch (err) {
-      console.error('[ToolsScreen] Scan to Word conversion failed:', err);
+      safeError('[ToolsScreen] Scan to Word conversion failed:', err);
       Alert.alert(t.common.error, t.tools.conversionFailed);
     } finally {
       resumeOcr();

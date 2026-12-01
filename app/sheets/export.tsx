@@ -7,6 +7,7 @@ import { documentRepository, exportService, ocrService } from '../../src/service
 import { useTheme } from '../../src/theme';
 import type { Document, DocumentPage, ExportDpi, ExportFormat, ExportQuality } from '../../src/types';
 import type { MailSizePreset } from '../../src/imaging/pdf';
+import { safeError } from '../../src/utils/safeLog';
 
 /** Generates a file while the native sheet remains visible, then presents iOS sharing above it. */
 export default function ExportSheet() {
@@ -40,7 +41,7 @@ export default function ExportSheet() {
         }
         setData(result);
       } catch (error) {
-        console.error('[ExportSheet] load failed:', error);
+        safeError('[ExportSheet] load failed:', error);
         if (mounted.current) {
           Alert.alert(
             t.common.error,
@@ -121,7 +122,7 @@ export default function ExportSheet() {
         });
       }
     } catch (error) {
-      console.error('[ExportSheet] export failed:', error);
+      safeError('[ExportSheet] export failed:', error);
       running.current = false;
       if (mounted.current) {
         setBusy(false);
@@ -142,7 +143,7 @@ export default function ExportSheet() {
       await exportService.shareDocument(uri, shareFormat, t.export.shareTitle);
       if (mounted.current) router.back();
     } catch (error) {
-      console.error('[ExportSheet] sharing failed:', error);
+      safeError('[ExportSheet] sharing failed:', error);
       if (mounted.current) Alert.alert(t.common.error, t.export.failed);
     } finally {
       running.current = false;

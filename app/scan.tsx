@@ -23,6 +23,7 @@ import { useTranslation } from '../src/i18n';
 import { saveScan, ocrService } from '../src/services';
 import { scanDocumentTitle } from '../src/components/ScannerProvider';
 import { Button } from '../src/components/ui';
+import { safeError } from '../src/utils/safeLog';
 
 const { width: SCREEN_WIDTH, height: SCREEN_HEIGHT } = Dimensions.get('window');
 
@@ -95,7 +96,7 @@ export default function ScanScreen() {
         router.back();
       }
     } catch (err) {
-      console.error('[ScanScreen] Error saving scanned document:', err);
+      safeError('[ScanScreen] Error saving scanned document:', err);
       Alert.alert(t.common.error, t.scan.saveFailed);
       setIsSaving(false);
     } finally {
@@ -127,7 +128,7 @@ export default function ScanScreen() {
         setCapturedPages((prev) => [...prev, picture.uri]);
       }
     } catch (err) {
-      console.error('[ScanScreen] Error taking photo:', err);
+      safeError('[ScanScreen] Error taking photo:', err);
       Alert.alert(t.common.error, t.scan.captureFailed);
     } finally {
       setIsCapturing(false);
@@ -167,7 +168,7 @@ export default function ScanScreen() {
         setCapturedPages((prev) => [...prev, ...uris]);
       }
     } catch (err) {
-      console.error('[ScanScreen] Gallery import error:', err);
+      safeError('[ScanScreen] Gallery import error:', err);
       Alert.alert(t.common.error, t.scan.importFailed);
     }
   };

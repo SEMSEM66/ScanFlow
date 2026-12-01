@@ -28,6 +28,7 @@ import { ExportDpi, ExportQuality } from '../../../src/types';
 import { EXPORT_DPI_PRESETS } from '../../../src/imaging/pageFormat';
 import { PinSetupModal, type PinFlow } from '../../../src/components/PinSetupModal';
 import { PaywallModal } from '../../../src/components/PaywallModal';
+import { safeWarn } from '../../../src/utils/safeLog';
 import { LegalModal, type LegalDocType } from '../../../src/components/LegalModal';
 import { OnboardingModal } from '../../../src/components/OnboardingModal';
 import { useAppLock } from '../../../src/components/AppLockOverlay';
@@ -89,7 +90,7 @@ export default function SettingsScreen() {
       setHidePreview(cfg.hidePreview);
       setScreenCaptureProtection(cfg.screenCaptureProtection);
     } catch (err) {
-      console.warn('[Settings] Security settings not readable:', err);
+      safeWarn('[Settings] Security settings not readable:', err);
     }
     setCaps(await authService.getCapabilities());
   }, []);

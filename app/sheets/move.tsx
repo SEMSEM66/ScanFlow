@@ -7,6 +7,7 @@ import { useTranslation } from '../../src/i18n';
 import { documentRepository, folderRepository } from '../../src/services';
 import { hairline, useTheme } from '../../src/theme';
 import type { Document, Folder } from '../../src/types';
+import { safeError } from '../../src/utils/safeLog';
 
 /** Choose a destination using the system sheet; return to the source screen after the move. */
 export default function MoveSheet() {
@@ -64,7 +65,7 @@ export default function MoveSheet() {
         setDocument(data.document);
         setFolders(list);
       } catch (error) {
-        console.error('[MoveSheet] load failed:', error);
+        safeError('[MoveSheet] load failed:', error);
         if (mounted.current) {
           Alert.alert(
             t.common.error,
@@ -90,7 +91,7 @@ export default function MoveSheet() {
       }
       if (mounted.current) router.back();
     } catch (error) {
-      console.error('[MoveSheet] move failed:', error);
+      safeError('[MoveSheet] move failed:', error);
       if (mounted.current) Alert.alert(t.common.error, t.library.moveFailed);
     } finally {
       moving.current = false;

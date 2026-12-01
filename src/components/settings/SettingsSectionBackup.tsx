@@ -22,6 +22,7 @@ import {
   needsBackupReminder,
   type StorageBreakdown,
 } from '../../utils/storageBreakdown';
+import { safeError, safeWarn } from '../../utils/safeLog';
 
 export interface SettingsSectionBackupProps {
   appLockEnabled: boolean;
@@ -111,7 +112,7 @@ export const SettingsSectionBackup: React.FC<SettingsSectionBackupProps> = ({
         })
       );
     } catch (err) {
-      console.warn('[Settings] Storage info not readable:', err);
+      safeWarn('[Settings] Storage info not readable:', err);
     }
   }, []);
 
@@ -174,7 +175,7 @@ export const SettingsSectionBackup: React.FC<SettingsSectionBackupProps> = ({
       await backupService.shareBackup(result.zipUri);
       setLastBackupAt(await backupService.getLastBackupAt());
     } catch (err) {
-      console.error('[Settings] Backup creation failed:', err);
+      safeError('[Settings] Backup creation failed:', err);
       Alert.alert(t.common.error, t.backup.createFailed);
     } finally {
       setBackupBusy(null);
@@ -237,7 +238,7 @@ export const SettingsSectionBackup: React.FC<SettingsSectionBackupProps> = ({
       setBackupBusy(null);
       const msg = err instanceof Error ? err.message : '';
       if (msg !== 'cancelled') {
-        console.error('[Settings] Backup restore failed:', err);
+        safeError('[Settings] Backup restore failed:', err);
         Alert.alert(t.common.error, pickedUri ? t.backup.restoreFailed : t.backup.inspectFailed);
       }
     } finally {

@@ -21,6 +21,7 @@ import {
   type StoreProduct,
 } from '../services/MonetizationService';
 import { haptics } from '../utils/haptics';
+import { safeError, safeWarn } from '../utils/safeLog';
 
 interface PaywallModalProps {
   visible: boolean;
@@ -54,7 +55,7 @@ export const PaywallModal: React.FC<PaywallModalProps> = ({ visible, onClose, on
         }
       })
       .catch((err) => {
-        console.warn('[PaywallModal] fetchProducts failed:', err);
+        safeWarn('[PaywallModal] fetchProducts failed:', err);
         if (alive) setLoading(false);
       });
     return () => {
@@ -88,7 +89,7 @@ export const PaywallModal: React.FC<PaywallModalProps> = ({ visible, onClose, on
         Alert.alert(t.common.error, outcome.error);
       }
     } catch (err) {
-      console.error('[PaywallModal] purchase failed:', err);
+      safeError('[PaywallModal] purchase failed:', err);
       void haptics.error();
     } finally {
       setPurchasing(false);
@@ -116,7 +117,7 @@ export const PaywallModal: React.FC<PaywallModalProps> = ({ visible, onClose, on
         Alert.alert(t.monetization.restoreNoneTitle, t.monetization.restoreNoneMessage);
       }
     } catch (err) {
-      console.error('[PaywallModal] restore failed:', err);
+      safeError('[PaywallModal] restore failed:', err);
       void haptics.error();
     } finally {
       setRestoring(false);

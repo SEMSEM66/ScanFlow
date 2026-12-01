@@ -1,5 +1,6 @@
 import * as SecureStore from 'expo-secure-store';
 import { toScannedCode, type ScannedCode } from '../tools/barcode';
+import { safeWarn } from '../utils/safeLog';
 
 export const CONFIG_OPTS: SecureStore.SecureStoreOptions = {
   keychainAccessible: SecureStore.AFTER_FIRST_UNLOCK_THIS_DEVICE_ONLY,
@@ -67,7 +68,7 @@ class QrScannerService {
     try {
       await SecureStore.setItemAsync(QR_HISTORY_ENABLED_KEY, enabled ? 'true' : 'false', CONFIG_OPTS);
     } catch (err) {
-      console.warn('[QrScannerService] Failed to set history enabled state:', err instanceof Error ? err.name : 'Error');
+      safeWarn('[QrScannerService] Failed to set history enabled state:', err);
     }
     if (!enabled) {
       await this.clearHistory();
@@ -98,7 +99,7 @@ class QrScannerService {
           try {
             await SecureStore.setItemAsync(QR_HISTORY_ITEMS_KEY, json, HISTORY_OPTS);
           } catch (migrateErr) {
-            console.warn('[QrScannerService] Failed to migrate QR history to WHEN_UNLOCKED:', migrateErr instanceof Error ? migrateErr.name : 'Error');
+            safeWarn('[QrScannerService] Failed to migrate QR history to WHEN_UNLOCKED:', migrateErr);
           }
         }
       }
@@ -114,7 +115,7 @@ class QrScannerService {
         code: toScannedCode(item.raw, item.type),
       }));
     } catch (err) {
-      console.warn('[QrScannerService] Failed to read QR history:', err instanceof Error ? err.name : 'Error');
+      safeWarn('[QrScannerService] Failed to read QR history:', err);
       return [];
     }
   }
@@ -158,7 +159,7 @@ class QrScannerService {
 
       await SecureStore.setItemAsync(QR_HISTORY_ITEMS_KEY, JSON.stringify(next), HISTORY_OPTS);
     } catch (err) {
-      console.warn('[QrScannerService] Failed to record scan history:', err instanceof Error ? err.name : 'Error');
+      safeWarn('[QrScannerService] Failed to record scan history:', err);
     }
   }
 

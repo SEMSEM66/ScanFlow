@@ -17,6 +17,7 @@ import type { Document } from '../types';
 import { documentRepository } from '../services';
 import { daysRemainingInTrash } from '../utils/organization';
 import { useSafeAnnouncement } from '../utils/accessibility';
+import { safeError, safeWarn } from '../utils/safeLog';
 
 interface TrashModalProps {
   visible: boolean;
@@ -39,7 +40,7 @@ export const TrashModal: React.FC<TrashModalProps> = ({ visible, onClose, onRest
       const list = await documentRepository.getTrashed();
       setTrashedDocs(list);
     } catch (err) {
-      console.warn('[TrashModal] Could not load trashed documents:', err);
+      safeWarn('[TrashModal] Could not load trashed documents:', err);
     } finally {
       if (showSpinner) setLoading(false);
     }
@@ -59,7 +60,7 @@ export const TrashModal: React.FC<TrashModalProps> = ({ visible, onClose, onRest
         }
       })
       .catch((err) => {
-        console.warn('[TrashModal] Could not load trashed documents:', err);
+        safeWarn('[TrashModal] Could not load trashed documents:', err);
       })
       .finally(() => {
         if (!cancelled) setLoading(false);
@@ -77,7 +78,7 @@ export const TrashModal: React.FC<TrashModalProps> = ({ visible, onClose, onRest
       announce(t.accessibility.documentRestored);
       onRestored?.();
     } catch (err) {
-      console.error('[TrashModal] Restore failed:', err);
+      safeError('[TrashModal] Restore failed:', err);
       Alert.alert(t.common.error, t.common.notFound);
     } finally {
       setActionId(null);
@@ -99,7 +100,7 @@ export const TrashModal: React.FC<TrashModalProps> = ({ visible, onClose, onRest
               await documentRepository.permanentlyDelete(doc.id);
               await reload();
             } catch (err) {
-              console.error('[TrashModal] Delete failed:', err);
+              safeError('[TrashModal] Delete failed:', err);
             } finally {
               setActionId(null);
             }

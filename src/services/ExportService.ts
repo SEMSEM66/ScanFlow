@@ -18,6 +18,7 @@ import type { OcrLine } from '../ocr/types';
 import type { DocumentPage, ExportDpi, ExportFormat, ExportQuality } from '../types';
 import { imagePipeline } from './ImagePipelineService';
 import { storageService } from './StorageService';
+import { safeWarn } from '../utils/safeLog';
 
 export { sanitizeFileName };
 
@@ -92,7 +93,7 @@ export class ExportService {
       const b64 = await this.renderPdfBase64(title, pages, opts);
       await FileSystem.writeAsStringAsync(rawTarget, b64, { encoding: FileSystem.EncodingType.Base64 });
     } catch (err) {
-      console.warn('[ExportService] pdf-lib export failed, falling back to expo-print', err);
+      safeWarn('[ExportService] pdf-lib export failed, falling back to expo-print', err);
       rawUri = await this.generatePdfWithPrint(title, pages, opts, dir, wantsPassword ? rawTarget : undefined);
     }
 
@@ -202,7 +203,7 @@ export class ExportService {
     try {
       return await opts.textForPage(page, index);
     } catch (err) {
-      console.warn('[ExportService] No text layer for page', index + 1, err);
+      safeWarn(`[ExportService] No text layer for page ${index + 1}`, err);
       return null;
     }
   }
@@ -366,7 +367,7 @@ img { width: 100%; height: 100%; object-fit: fill; display: block; }
     try {
       await FileSystem.deleteAsync(target, { idempotent: true });
     } catch (err) {
-      console.warn('[ExportService] Could not delete the exported file:', err);
+      safeWarn('[ExportService] Could not delete the exported file:', err);
     }
   }
 

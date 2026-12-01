@@ -21,6 +21,7 @@ import { Button } from './ui/Button';
 import { capsule, concentric, corner, hairline, radius, useTheme } from '../theme';
 import { useTranslation } from '../i18n';
 import { formatIdCardWatermark, ID1_ASPECT } from '../imaging/idCard';
+import { safeError } from '../utils/safeLog';
 import type { PageAnnotation, Quad } from '../types';
 import {
   documentRepository,
@@ -205,7 +206,7 @@ export const IdCardScannerModal: React.FC<IdCardScannerModalProps> = ({
         setBack(side);
       }
     } catch (err) {
-      console.error('[IdCardScannerModal] capture failed:', err);
+      safeError('[IdCardScannerModal] capture failed:', err);
       Alert.alert(t.common.error, t.scan.captureFailed);
     } finally {
       if (scannedPages) {
@@ -246,7 +247,7 @@ export const IdCardScannerModal: React.FC<IdCardScannerModalProps> = ({
         setBack(side);
       }
     } catch (err) {
-      console.error('[IdCardScannerModal] photo pick failed:', err);
+      safeError('[IdCardScannerModal] photo pick failed:', err);
       Alert.alert(t.common.error, t.scan.importFailed);
     } finally {
       if (photoTempUri) {
@@ -317,7 +318,7 @@ export const IdCardScannerModal: React.FC<IdCardScannerModalProps> = ({
       setPurpose('');
       onCreated(saved.documentId);
     } catch (err) {
-      console.error('[IdCardScannerModal] create failed:', err);
+      safeError('[IdCardScannerModal] create failed:', err);
       Alert.alert(t.common.error, t.scan.saveFailed);
     } finally {
       if (composedTempUri) {

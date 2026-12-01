@@ -21,6 +21,7 @@ import {
   normalizeCustomTagRule,
   type CustomTagRule,
 } from '../../utils/organization';
+import { safeWarn } from '../../utils/safeLog';
 
 const CARD_RADIUS = radius.lg;
 const CARD_PADDING = 14;
@@ -53,7 +54,7 @@ export const SettingsSectionSmartNaming: React.FC = () => {
           setCustomRules(rules);
         }
       } catch (err) {
-        console.warn('[Settings] Smart naming settings not readable:', err);
+        safeWarn('[Settings] Smart naming settings not readable:', err);
       }
     }
     void load();

@@ -10,6 +10,7 @@ import {
   suggestTagsFromOcr,
   type CustomTagRule,
 } from '../utils/organization';
+import { safeWarn } from '../utils/safeLog';
 
 const TEMPLATE_KEY = 'scanflow_smart_naming_template';
 const ENABLED_KEY = 'scanflow_smart_naming_enabled';
@@ -45,7 +46,7 @@ export class SmartNamingService {
     try {
       await SecureStore.setItemAsync(ENABLED_KEY, enabled ? 'true' : 'false', CONFIG_OPTS);
     } catch (err) {
-      console.warn('[SmartNamingService] Could not save enabled state:', err);
+      safeWarn('[SmartNamingService] Could not save enabled state:', err);
     }
   }
 
@@ -66,7 +67,7 @@ export class SmartNamingService {
     try {
       await SecureStore.setItemAsync(TEMPLATE_KEY, clean, CONFIG_OPTS);
     } catch (err) {
-      console.warn('[SmartNamingService] Could not save template:', err);
+      safeWarn('[SmartNamingService] Could not save template:', err);
     }
   }
 
@@ -91,7 +92,7 @@ export class SmartNamingService {
         RULES_OPTS
       );
     } catch (err) {
-      console.warn('[SmartNamingService] Could not save custom tag rules:', err);
+      safeWarn('[SmartNamingService] Could not save custom tag rules:', err);
     }
     return clean;
   }
@@ -122,7 +123,7 @@ export class SmartNamingService {
     try {
       await SecureStore.setItemAsync(COUNTER_KEY, `${datePrefix}:${nextCount}`, CONFIG_OPTS);
     } catch (err) {
-      console.warn('[SmartNamingService] Could not persist counter:', err);
+      safeWarn('[SmartNamingService] Could not persist counter:', err);
     }
     return nextCount;
   }
