@@ -110,3 +110,38 @@ Grouped by feature. Per item:
   - Steps: (a) iOS `"Bewegung reduzieren"` aktivieren und in ScanFlow einen falschen PIN eingeben. (b) VoiceOver aktivieren, Dokument scannen oder aus `"Zuletzt gelöscht"` wiederherstellen. (c) Eine Rechnung mit Positions-Tabelle als `.docx` exportieren und in Word/Pages öffnen.
   - Expected: Bei `"Bewegung reduzieren"` wackelt das PIN-Feld nicht; VoiceOver sagt Status-Meldungen nur im entsperrten aktiven Zustand an (nie im Sperrbildschirm); die `.docx`-Datei enthält echte formatierte Tabellen (`Pos. | Beschreibung | Betrag`).
   - Result: `UNVERIFIED (needs iPhone)`
+
+---
+
+## Queue (Round 3 — `swarm/integration @ 4796a5e`)
+
+### Onboarding, Berechtigungs-Hinweis & Eigene Tag-Regeln (`r3-onboarding-settings`)
+- [ ] **16. Ersteinrichtung, "Neu in 2.1.0" & Kamera-Hinweis vor Systemdialog**
+  - Where: Expo Go oder IPA
+  - Steps: (a) App frisch öffnen (oder in `"Einstellungen"` -> `"Über"` auf `"Neu in 2.1.0"` tippen). Bei aktivierter App-Sperre prüfen, dass Onboarding erst nach Entsperren erscheint. (b) Vor erster Kamera-/Fotonutzung auf Scannen tippen.
+  - Expected: Zuerst erscheint der lokale Datenschutz-Hinweis (`"Kamera für Scans verwenden"` / `"Fotos importieren"`), und erst nach Schließen öffnet sich der iOS-Berechtigungsdialog sauber ohne Kollision.
+  - Result: `UNVERIFIED (needs iPhone)`
+- [ ] **17. Eigene Tag-Regeln & Namensvorlage in Einstellungen**
+  - Where: Sideloaded IPA (mit OCR)
+  - Steps: `"Einstellungen"` -> `"Dateibenennung"` -> unter `"Eigene Tag-Regeln"` ein Schlüsselwort (mind. 2 Zeichen) + Tag über `"Regel hinzufügen"` speichern und eine passende Seite scannen.
+  - Expected: Die Tastatur überdeckt Eingabefelder nicht; erkannte Schlüsselwörter fügen den definierten Tag automatisch hinzu, ohne manuelle Tags zu überschreiben.
+  - Result: `UNVERIFIED (needs iPhone)`
+
+### Schwärzungs-Suche, Leere/Gedrehte Seiten & PDF-Abbruch (`r3-sec-backup-docx`, `r3-imaging-viewer`)
+- [ ] **18. Geschwärzte Wörter aus Suche entfernt & bei Aufheben wieder da**
+  - Where: Sideloaded IPA (mit OCR)
+  - Steps: Ein erkanntes Wort auf einer Seite schwärzen -> in `"Suchen"` nach diesem Wort suchen -> Schwärzung wieder entfernen -> erneut suchen.
+  - Expected: Solange das Wort geschwärzt ist, liefert `"Suchen"` keinen Treffer und kein Text-Snippet; nach Entfernen der Schwärzung wird das Wort ohne Neu-OCR wieder gefunden.
+  - Result: `UNVERIFIED (needs iPhone)`
+- [ ] **19. Leere / gedrehte Seite 1-Tap-Banner & PDF-Import abbrechen**
+  - Where: Expo Go oder IPA (PDF-Import im IPA)
+  - Steps: (a) Eine leere weiße Rückseite und eine um 90° gedrehte Seite scannen und öffnen -> Banner (`"Leere Seite erkannt"` / `"Seite gedreht?"`) antippen. (b) Eine große PDF importieren und währenddessen abbrechen.
+  - Expected: Das Banner bietet `"Löschen"`/`"Behalten"` bzw. `"90° drehen"`/`"Ignorieren"` an; beim Abbruch des PDF-Imports erscheint `"Import abgebrochen"` und es bleibt kein halbes Dokument in der Mediathek.
+  - Result: `UNVERIFIED (needs iPhone)`
+
+### Markierungen, Export-Chips & Werkzeug-Kacheln (`r3-annotations-export`, `r3-imaging-viewer`)
+- [ ] **20. Querformat-Markierung, Schwärzungs-Kontur & Export-Chips**
+  - Where: Expo Go oder IPA
+  - Steps: (a) Eine Querformat-/Ausweis-Seite in `"Markieren & Unterschrift"` öffnen, auf dunklem Bereich schwärzen und eine Notiz ziehen. (b) `"Exportieren"` öffnen -> Mail-Größen-Chips prüfen. (c) `"Werkzeuge"` öffnen und Layout prüfen.
+  - Expected: Das Querformatbild wird nicht verzerrt, die Schwärzungsbox zeigt eine feine helle Kontur auf dunklem Hintergrund, alle Farb-Punkte und Export-Chips sind >= 44 pt groß und umbrechen sauber ohne Abschneiden auf schmalen iPhones.
+  - Result: `UNVERIFIED (needs iPhone)`

@@ -570,7 +570,7 @@ Requested by the user after STOP C: the dark background of *Anpassen* slid up to
 
 ### 📌 Next Steps (Session Handoff for Fresh Agents)
 - **Released:** `v2.0.0` (commit `882383e`) was merged into `main` and released on 2026-11-06. The earlier `feat/m6-compliance-store` merge is **done**; nothing is pending there.
-- **Active work:** autonomous continuous improvement (Swarm program, see `docs/SWARM_CHARTER.md`) on branch `swarm/integration` at version `2.1.0`. Round 1 (`abd1af4`) and Round 2 (`e2bcf26`) are **integrated and green** (`481 passed, 0 skipped across 51/51 suites`); Round 3 Discovery is in progress. Status and resume instructions: `docs/SWARM_STATE.md`; backlog: `docs/SWARM_BACKLOG.md`.
-- **Baseline of `main` (v2.0.0):** `tsc`, `lint`, `check:corners`, `check:network` and `npm test` all pass (28 suites + 1 skipped, 248 tests + 1 skipped). Rounds 1+2 (`e2bcf26`) increased coverage to 51/51 suites, 481/481 tests (0 skipped).
+- **Active work:** autonomous continuous improvement (Swarm program, see `docs/SWARM_CHARTER.md`) on branch `swarm/integration` at version `2.1.0`. Rounds 1 (`abd1af4`), 2 (`e2bcf26`), and 3 (`4796a5e`) are **integrated and green** (`518 passed, 0 skipped across 54/54 suites`); Round 3 Discovery is in progress. Status and resume instructions: `docs/SWARM_STATE.md`; backlog: `docs/SWARM_BACKLOG.md`.
+- **Baseline of `main` (v2.0.0):** `tsc`, `lint`, `check:corners`, `check:network` and `npm test` all pass (28 suites + 1 skipped, 248 tests + 1 skipped). Rounds 1–3 (`4796a5e`) increased coverage to 54/54 suites, 518/518 tests (0 skipped).
 - **Device checks:** all STOP gates above remain **unconfirmed** (never tested on a physical iPhone). Swarm-era device checks are collected in `docs/DEVICE_TEST_QUEUE.md`; things only the user can do are in `docs/NEEDS_USER.md`.
 - **Never merged by agents:** `main` is only updated by the user. Agents never run `git push` (`AGENTS.md` §12).
