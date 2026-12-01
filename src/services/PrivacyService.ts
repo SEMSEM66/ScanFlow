@@ -1,4 +1,5 @@
 import * as ScreenCapture from 'expo-screen-capture';
+import { safeWarn } from '../utils/safeLog';
 
 /** Tag for preventScreenCaptureAsync – other code may hold its own tags. */
 const CAPTURE_TAG = 'scanflow-settings';
@@ -25,7 +26,7 @@ class PrivacyService {
       this.appSwitcherApplied = enabled;
       return true;
     } catch (err) {
-      console.warn('[PrivacyService] App switcher protection could not be changed:', err);
+      safeWarn('[PrivacyService] App switcher protection could not be changed:', err);
       return false;
     }
   }
@@ -39,7 +40,7 @@ class PrivacyService {
       this.captureApplied = enabled;
       return true;
     } catch (err) {
-      console.warn('[PrivacyService] Screen capture protection could not be changed:', err);
+      safeWarn('[PrivacyService] Screen capture protection could not be changed:', err);
       return false;
     }
   }

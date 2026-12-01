@@ -1,4 +1,5 @@
 import * as QuickActions from 'expo-quick-actions';
+import { safeWarn } from '../utils/safeLog';
 
 export type QuickActionItem = QuickActions.Action;
 
@@ -20,7 +21,7 @@ export class QuickActionService {
     try {
       await QuickActions.setItems(actions);
     } catch (err) {
-      console.warn('[QuickActionService] Could not set quick actions:', err);
+      safeWarn('[QuickActionService] Could not set quick actions:', err);
     }
   }
 

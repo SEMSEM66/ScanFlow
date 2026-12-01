@@ -17,6 +17,7 @@ import { capsule, corner, hairline, radius, useTheme } from '../../../src/theme'
 import { useTranslation } from '../../../src/i18n';
 import { getLibraryEmptyState } from '../../../src/utils/libraryEmptyState';
 import { useSafeAnnouncement } from '../../../src/utils/accessibility';
+import { safeError, safeWarn } from '../../../src/utils/safeLog';
 import {
   folderRepository,
   documentRepository,
@@ -148,7 +149,7 @@ export default function LibraryScreen() {
             term
           );
         } catch (err) {
-          console.warn('[LibraryScreen] Could not load text excerpts:', err);
+          safeWarn('[LibraryScreen] Could not load text excerpts:', err);
         }
       }
       if (seq !== loadSeq.current) return; // a newer search is already running
@@ -160,7 +161,7 @@ export default function LibraryScreen() {
       setTrashCount(fetchedTrashCount);
       setAllTags(fetchedTags);
     } catch (err) {
-      console.error('[LibraryScreen] Error loading data from SQLite:', err);
+      safeError('[LibraryScreen] Error loading data from SQLite:', err);
       if (seq === loadSeq.current) {
         setDbError(err instanceof Error ? err : new Error(String(err)));
       }

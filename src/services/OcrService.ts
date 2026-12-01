@@ -18,6 +18,7 @@ import { pageTextRepository, type OcrStats } from './PageTextRepository';
 import { smartNamingService } from './SmartNamingService';
 import { storageService } from './StorageService';
 import { clearRecentSearches } from '../utils/recentSearches';
+import { safeWarn } from '../utils/safeLog';
 
 /**
  * Text recognition (Phase C): Apple Vision through the local native module
@@ -82,7 +83,7 @@ export class OcrService {
     canRun: async () => this.available && AppState.currentState === 'active' && (await this.isEnabled()),
     sleep: (ms) => new Promise((resolve) => setTimeout(resolve, ms)),
     onEvent: (e) => this.emit(e),
-    onError: (c, err) => console.warn(`[OcrService] Page ${c.pageId} not recognized:`, err),
+    onError: (c, err) => safeWarn(`[OcrService] Page ${c.pageId} not recognized:`, err),
   });
 
   /** The native module is present (installed app, not Expo Go). */
@@ -114,7 +115,7 @@ export class OcrService {
     try {
       await SecureStore.setItemAsync(ENABLED_KEY, value ? 'true' : 'false', CONFIG_OPTS);
     } catch (err) {
-      console.warn('[OcrService] Could not save the OCR setting:', err);
+      safeWarn('[OcrService] Could not save the OCR setting:', err);
     }
     if (value) {
       this.scheduler.resetFailures();
@@ -148,7 +149,7 @@ export class OcrService {
     try {
       await SecureStore.setItemAsync(LANGUAGES_KEY, JSON.stringify(normalized), CONFIG_OPTS);
     } catch (err) {
-      console.warn('[OcrService] Could not save the OCR languages:', err);
+      safeWarn('[OcrService] Could not save the OCR languages:', err);
     }
     if (await this.isEnabled()) {
       this.scheduler.resetFailures();
@@ -221,7 +222,7 @@ export class OcrService {
       try {
         l(event);
       } catch (err) {
-        console.warn('[OcrService] listener failed', err);
+        safeWarn('[OcrService] listener failed', err);
       }
     });
   }
@@ -446,7 +447,7 @@ export class OcrService {
         try {
           await smartNamingService.onPageOcrCompleted(now.documentId, 1, redactedText);
         } catch (err) {
-          console.warn('[OcrService] smartNaming onPageOcrCompleted failed:', err);
+          safeWarn('[OcrService] smartNaming onPageOcrCompleted failed:', err);
         }
       }
     }

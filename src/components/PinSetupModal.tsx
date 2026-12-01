@@ -9,6 +9,7 @@ import { DEFAULT_PIN_LENGTH, isWeakPin, type PinLength } from '../security/pinHa
 import { formatWait } from '../security/lockout';
 import { PinPad, useCountdown } from './PinPad';
 import { haptics } from '../utils/haptics';
+import { safeError } from '../utils/safeLog';
 
 /**
  * - create: new PIN + confirmation
@@ -145,7 +146,7 @@ export const PinSetupModal: React.FC<PinSetupModalProps> = ({ visible, modalKey,
       await authService.setPinCode(pin);
       finish();
     } catch (err) {
-      console.error('[PinSetupModal] Saving the PIN failed:', err);
+      safeError('[PinSetupModal] Saving the PIN failed:', err);
       setBusy(false);
       Alert.alert(t.common.error, t.security.pinSaveFailed);
       setStep('new');

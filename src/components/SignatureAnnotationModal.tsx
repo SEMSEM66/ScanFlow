@@ -18,6 +18,7 @@ import { corner, hairline, radius, useTheme } from '../theme';
 import { useTranslation } from '../i18n';
 import type { DocumentPage, PageAnnotation, SavedSignature, StrokePoint } from '../types';
 import { imagePipeline, signatureRepository } from '../services';
+import { safeError, safeWarn } from '../utils/safeLog';
 import {
   computePreviewBoxSize,
   createAnnotationHistory,
@@ -151,7 +152,7 @@ export const SignatureAnnotationModal: React.FC<SignatureAnnotationModalProps> =
     try {
       setSignatures(await signatureRepository.getAll());
     } catch (err) {
-      console.warn('[SignatureAnnotationModal] Could not load signatures:', err);
+      safeWarn('[SignatureAnnotationModal] Could not load signatures:', err);
     }
   }, []);
 
@@ -243,7 +244,7 @@ export const SignatureAnnotationModal: React.FC<SignatureAnnotationModalProps> =
       if (page) insertSignatureAnnotation(created);
       else setDrawingPadOpen(false);
     } catch (err) {
-      console.error('[SignatureAnnotationModal] Save signature failed:', err);
+      safeError('[SignatureAnnotationModal] Save signature failed:', err);
     } finally {
       setSaving(false);
     }
@@ -274,7 +275,7 @@ export const SignatureAnnotationModal: React.FC<SignatureAnnotationModalProps> =
       await loadSignatures();
       if (page) insertSignatureAnnotation(created);
     } catch (err) {
-      console.error('[SignatureAnnotationModal] Photo signature extraction failed:', err);
+      safeError('[SignatureAnnotationModal] Photo signature extraction failed:', err);
     } finally {
       setSaving(false);
     }

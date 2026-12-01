@@ -11,6 +11,7 @@ import {
 } from '../../services/AuthService';
 import { privacyService } from '../../services/PrivacyService';
 import { type PinFlow } from '../PinSetupModal';
+import { safeError } from '../../utils/safeLog';
 
 export interface SettingsSectionSecurityProps {
   appLockEnabled: boolean;
@@ -67,7 +68,7 @@ export const SettingsSectionSecurity: React.FC<SettingsSectionSecurityProps> = (
       onAppLockEnabledChange(true);
       await reloadSecurity();
     } catch (err) {
-      console.error('[Settings] Enabling the app lock failed:', err);
+      safeError('[Settings] Enabling the app lock failed:', err);
       Alert.alert(t.common.error, t.security.saveFailed);
     }
     await refreshCaps();
@@ -90,7 +91,7 @@ export const SettingsSectionSecurity: React.FC<SettingsSectionSecurityProps> = (
       onAppLockEnabledChange(value);
       await reloadSecurity();
     } catch (err) {
-      console.error('[Settings] Changing the app lock failed:', err);
+      safeError('[Settings] Changing the app lock failed:', err);
       Alert.alert(t.common.error, t.security.saveFailed);
     } finally {
       onSecurityBusyChange(false);
@@ -124,7 +125,7 @@ export const SettingsSectionSecurity: React.FC<SettingsSectionSecurityProps> = (
             await authService.removePinCode();
             await reloadSecurity();
           } catch (err) {
-            console.error('[Settings] Removing the PIN failed:', err);
+            safeError('[Settings] Removing the PIN failed:', err);
             Alert.alert(t.common.error, t.security.saveFailed);
           }
           await refreshCaps();
@@ -144,7 +145,7 @@ export const SettingsSectionSecurity: React.FC<SettingsSectionSecurityProps> = (
       onLockTimeoutChange(timeout);
       await reloadSecurity();
     } catch (err) {
-      console.error('[Settings] Saving the lock timeout failed:', err);
+      safeError('[Settings] Saving the lock timeout failed:', err);
       Alert.alert(t.common.error, t.security.saveFailed);
     }
   };
@@ -160,7 +161,7 @@ export const SettingsSectionSecurity: React.FC<SettingsSectionSecurityProps> = (
       onHidePreviewChange(value);
       await reloadSecurity();
     } catch (err) {
-      console.error('[Settings] Saving the app preview setting failed:', err);
+      safeError('[Settings] Saving the app preview setting failed:', err);
       Alert.alert(t.common.error, t.security.saveFailed);
     }
   };
@@ -178,7 +179,7 @@ export const SettingsSectionSecurity: React.FC<SettingsSectionSecurityProps> = (
     try {
       await authService.setScreenCaptureProtection(value);
     } catch (err) {
-      console.error('[Settings] Saving the screenshot setting failed:', err);
+      safeError('[Settings] Saving the screenshot setting failed:', err);
       await privacyService.setScreenCaptureProtection(!value);
       Alert.alert(t.common.error, t.security.saveFailed);
       return;

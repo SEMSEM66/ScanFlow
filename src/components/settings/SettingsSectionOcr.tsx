@@ -13,6 +13,7 @@ import { Icon } from '../ui/Icon';
 import { capsule, concentric, corner, hairline, radius, useTheme } from '../../theme';
 import { useTranslation } from '../../i18n';
 import { ocrService, type OcrStats } from '../../services';
+import { safeWarn } from '../../utils/safeLog';
 
 const LANGUAGE_LABELS: Record<string, string> = {
   'de-DE': 'Deutsch',
@@ -62,7 +63,7 @@ export const SettingsSectionOcr: React.FC = () => {
         setSelectedLanguages(active);
       }
     } catch (err) {
-      console.warn('[Settings] OCR status not readable:', err);
+      safeWarn('[Settings] OCR status not readable:', err);
     }
   }, [ocrAvailable]);
 
@@ -121,7 +122,7 @@ export const SettingsSectionOcr: React.FC = () => {
       const saved = await ocrService.setLanguages(next);
       setSelectedLanguages(saved);
     } catch (err) {
-      console.warn('[Settings] Saving OCR languages failed:', err);
+      safeWarn('[Settings] Saving OCR languages failed:', err);
       await loadOcr();
     }
   };

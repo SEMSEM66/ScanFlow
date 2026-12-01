@@ -16,6 +16,7 @@ import {
   extractInvoiceData,
   hasDetectedInvoiceData,
 } from '../utils/invoiceExtractor';
+import { safeWarn } from '../utils/safeLog';
 
 interface DocumentTextModalProps {
   document: Pick<Document, 'id' | 'title'> | null;
@@ -54,7 +55,7 @@ export const DocumentTextModal: React.FC<DocumentTextModalProps> = ({ document, 
         setTexts(map);
         setEnabled(on);
       } catch (err) {
-        console.warn('[DocumentTextModal] load failed', err);
+        safeWarn('[DocumentTextModal] load failed', err);
       } finally {
         if (active) setLoadedFor(docId);
       }
@@ -119,7 +120,7 @@ export const DocumentTextModal: React.FC<DocumentTextModalProps> = ({ document, 
       if (copiedTimer.current) clearTimeout(copiedTimer.current);
       copiedTimer.current = setTimeout(() => setCopied(null), 1600);
     } catch (err) {
-      console.warn('[DocumentTextModal] copy failed', err);
+      safeWarn('[DocumentTextModal] copy failed', err);
     }
   };
 
@@ -131,7 +132,7 @@ export const DocumentTextModal: React.FC<DocumentTextModalProps> = ({ document, 
       if (copiedTimer.current) clearTimeout(copiedTimer.current);
       copiedTimer.current = setTimeout(() => setCopied(null), 1600);
     } catch (err) {
-      console.warn('[DocumentTextModal] copy invoice field failed', err);
+      safeWarn('[DocumentTextModal] copy invoice field failed', err);
     }
   };
 
@@ -140,7 +141,7 @@ export const DocumentTextModal: React.FC<DocumentTextModalProps> = ({ document, 
     try {
       await Share.share({ message: allText, title: document?.title });
     } catch (err) {
-      console.warn('[DocumentTextModal] share failed', err);
+      safeWarn('[DocumentTextModal] share failed', err);
     }
   };
 

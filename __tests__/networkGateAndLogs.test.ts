@@ -1,5 +1,7 @@
 import { describe, expect, it, jest } from '@jest/globals';
 import { execSync } from 'node:child_process';
+import fs from 'node:fs';
+import path from 'node:path';
 import {
   formatSafeError,
   isDevEnv,
@@ -159,5 +161,58 @@ describe('safeLog utility (SEC-1 / G1)', () => {
 
     warnSpy.mockRestore();
     errSpy.mockRestore();
+  });
+
+  it('forbids raw console.warn, console.error, and console.log outside safeLog.ts', () => {
+    const repoRoot = path.resolve(__dirname, '..');
+    const targetDirs = ['src', 'app'];
+    const safeLogRel = 'src/utils/safeLog.ts';
+
+    function walkTsFiles(dir: string): string[] {
+      const results: string[] = [];
+      for (const entry of fs.readdirSync(dir, { withFileTypes: true })) {
+        const fullPath = path.join(dir, entry.name);
+        if (entry.isDirectory()) {
+          results.push(...walkTsFiles(fullPath));
+        } else if (entry.isFile() && /\.(ts|tsx)$/.test(entry.name)) {
+          results.push(fullPath);
+        }
+      }
+      return results;
+    }
+
+    function stripComments(source: string): string {
+      return source
+        .replace(/\/\*[\s\S]*?\*\//g, '')
+        .replace(/\/\/[^\r\n]*/g, '');
+    }
+
+    const violations: string[] = [];
+    let scannedCount = 0;
+
+    for (const dir of targetDirs) {
+      const absDir = path.join(repoRoot, dir);
+      if (!fs.existsSync(absDir)) continue;
+
+      for (const filePath of walkTsFiles(absDir)) {
+        const relPath = path.relative(repoRoot, filePath).replace(/\\/g, '/');
+        if (relPath === safeLogRel) continue;
+
+        scannedCount++;
+        const raw = fs.readFileSync(filePath, 'utf-8');
+        const stripped = stripComments(raw);
+        const lines = stripped.split(/\r?\n/);
+
+        for (let i = 0; i < lines.length; i++) {
+          const match = lines[i].match(/\bconsole\.(warn|error|log)\s*\(/);
+          if (match) {
+            violations.push(`${relPath}:${i + 1}: ${match[0]}`);
+          }
+        }
+      }
+    }
+
+    expect(scannedCount).toBeGreaterThan(50);
+    expect(violations).toEqual([]);
   });
 });

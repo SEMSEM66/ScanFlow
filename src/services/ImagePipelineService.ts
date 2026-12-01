@@ -20,6 +20,7 @@ import {
 import { analyzePageContent, type PageContentAnalysis } from '../imaging/blankAndOrientation';
 import type { DocumentPage, ExportQuality } from '../types';
 import { storageService } from './StorageService';
+import { safeWarn } from '../utils/safeLog';
 
 function getDefaultSkia(): SkiaApi {
   // eslint-disable-next-line @typescript-eslint/no-require-imports
@@ -182,13 +183,13 @@ export class ImagePipelineService {
           detection = res.detection;
           contentAnalysis = res.contentAnalysis;
         } catch (err) {
-          console.warn('[ImagePipeline] edge detection failed', err);
+          safeWarn('[ImagePipeline] edge detection failed', err);
         }
       } else if (analyzeContent) {
         try {
           contentAnalysis = await this.analyzeOn(proxyUri);
         } catch (err) {
-          console.warn('[ImagePipeline] content analysis failed', err);
+          safeWarn('[ImagePipeline] content analysis failed', err);
         }
       }
       return { originalUri, proxyUri, width: baked.width, height: baked.height, detection, contentAnalysis };
