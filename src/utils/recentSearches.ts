@@ -2,7 +2,7 @@ import * as SecureStore from 'expo-secure-store';
 
 /**
  * Local recent search history stored in iOS Keychain via SecureStore
- * (AFTER_FIRST_UNLOCK_THIS_DEVICE_ONLY).
+ * (WHEN_UNLOCKED_THIS_DEVICE_ONLY).
  *
  * Privacy (G1): Search queries may reflect sensitive document contents and are
  * never logged. Storage is bounded to at most 8 queries and 1024 UTF-8 bytes.
@@ -13,6 +13,9 @@ export const MAX_RECENT_SEARCHES = 8;
 export const MAX_RECENT_SEARCHES_BYTES = 1024;
 
 const STORAGE_OPTS: SecureStore.SecureStoreOptions = {
+  keychainAccessible: SecureStore.WHEN_UNLOCKED_THIS_DEVICE_ONLY,
+};
+const LEGACY_STORAGE_OPTS: SecureStore.SecureStoreOptions = {
   keychainAccessible: SecureStore.AFTER_FIRST_UNLOCK_THIS_DEVICE_ONLY,
 };
 
@@ -90,7 +93,10 @@ export function parseRecentSearches(raw: string | null): string[] {
 
 export async function loadRecentSearches(): Promise<string[]> {
   try {
-    const raw = await SecureStore.getItemAsync(RECENT_SEARCHES_KEY, STORAGE_OPTS);
+    let raw = await SecureStore.getItemAsync(RECENT_SEARCHES_KEY, STORAGE_OPTS);
+    if (raw === null) {
+      raw = await SecureStore.getItemAsync(RECENT_SEARCHES_KEY, LEGACY_STORAGE_OPTS);
+    }
     return parseRecentSearches(raw);
   } catch {
     return [];
@@ -114,6 +120,11 @@ export async function addRecentSearch(query: string): Promise<string[]> {
 export async function clearRecentSearches(): Promise<void> {
   try {
     await SecureStore.deleteItemAsync(RECENT_SEARCHES_KEY, STORAGE_OPTS);
+  } catch {
+    // Ignore storage failures silently.
+  }
+  try {
+    await SecureStore.deleteItemAsync(RECENT_SEARCHES_KEY, LEGACY_STORAGE_OPTS);
   } catch {
     // Ignore storage failures silently.
   }

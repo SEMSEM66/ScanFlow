@@ -17,6 +17,7 @@ import { imagePipeline } from './ImagePipelineService';
 import { pageTextRepository, type OcrStats } from './PageTextRepository';
 import { smartNamingService } from './SmartNamingService';
 import { storageService } from './StorageService';
+import { clearRecentSearches } from '../utils/recentSearches';
 
 /**
  * Text recognition (Phase C): Apple Vision through the local native module
@@ -399,6 +400,7 @@ export class OcrService {
   /** Deletes all recognized text (settings). */
   async clearAll(): Promise<void> {
     await pageTextRepository.deleteAll();
+    await clearRecentSearches();
     this.emit({ type: 'state', running: this.scheduler.isRunning });
   }
 
@@ -431,12 +433,21 @@ export class OcrService {
     if (!(await this.isEnabled())) return; // switched off meanwhile
     const now = await documentRepository.getPage(pageId);
     if (!now || ocrKeyOf(now, languages) !== key) return;
-    await pageTextRepository.save(pageId, { key, engine: OCR_ENGINE, languages, lines });
+    await pageTextRepository.save(pageId, {
+      key,
+      engine: OCR_ENGINE,
+      languages,
+      lines,
+      annotations: now.annotations,
+    });
     if (now.pageNumber === 1 && lines.length > 0) {
-      try {
-        await smartNamingService.onPageOcrCompleted(now.documentId, 1, pageText(lines));
-      } catch (err) {
-        console.warn('[OcrService] smartNaming onPageOcrCompleted failed:', err);
+      const redactedText = pageText(redactOcrLines(lines, now.annotations));
+      if (redactedText) {
+        try {
+          await smartNamingService.onPageOcrCompleted(now.documentId, 1, redactedText);
+        } catch (err) {
+          console.warn('[OcrService] smartNaming onPageOcrCompleted failed:', err);
+        }
       }
     }
   }

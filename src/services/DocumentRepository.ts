@@ -859,7 +859,11 @@ export class DocumentRepository {
     params.push(pageId);
     await db.withTransactionAsync(async () => {
       await db.runAsync(`UPDATE pages SET ${setClauses.join(', ')} WHERE id = ?`, params);
-      if (invalidatesText) await db.runAsync(DELETE_PAGE_TEXT_SQL, [pageId]);
+      if (invalidatesText) {
+        await db.runAsync(DELETE_PAGE_TEXT_SQL, [pageId]);
+      } else if (updates.annotations !== undefined) {
+        await pageTextRepository.reapplyRedactions(pageId, updates.annotations);
+      }
     });
   }
 

@@ -61,14 +61,43 @@ const HYPHEN_END_RE = /[a-zA-Z\u00C0-\u024F]-$/;
 const LOWER_START_RE = /^[a-z\u00DF-\u00FF]/;
 const TERMINAL_PUNCT_RE = /[.!?:]$/;
 
+function stripInvalidXmlChars(raw: string): string {
+  let out = '';
+  for (let i = 0; i < raw.length; i++) {
+    const code = raw.charCodeAt(i);
+    // Strip ASCII control chars illegal in XML 1.0 (keep \t, \n, \r) and U+FFFE/U+FFFF
+    if (
+      code <= 0x08 ||
+      code === 0x0b ||
+      code === 0x0c ||
+      (code >= 0x0e && code <= 0x1f) ||
+      code === 0xfffe ||
+      code === 0xffff
+    ) {
+      continue;
+    }
+    if (code >= 0xd800 && code <= 0xdbff) {
+      const next = i + 1 < raw.length ? raw.charCodeAt(i + 1) : 0;
+      if (next >= 0xdc00 && next <= 0xdfff) {
+        out += raw[i] + raw[i + 1];
+        i++;
+      }
+      continue;
+    }
+    if (code >= 0xdc00 && code <= 0xdfff) {
+      continue;
+    }
+    out += raw[i];
+  }
+  return out;
+}
+
 /**
  * Escapes XML special characters and strips invalid XML 1.0 control characters
- * so Word / Pages / Google Docs never reject the generated XML.
+ * and unpaired UTF-16 surrogates so Word / Pages / Google Docs never reject the generated XML.
  */
 export function escapeXml(raw: string): string {
-  // Strip ASCII control chars illegal in XML 1.0 (keep \t, \n, \r)
-  const cleaned = raw.replace(/[\x00-\x08\x0B\x0C\x0E-\x1F\uFFFE\uFFFF]/g, '');
-  return cleaned
+  return stripInvalidXmlChars(raw)
     .replace(/&/g, '&amp;')
     .replace(/</g, '&lt;')
     .replace(/>/g, '&gt;')

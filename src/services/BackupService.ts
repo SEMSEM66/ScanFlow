@@ -15,10 +15,12 @@ import {
 } from '../utils/backupManifest';
 import { MAX_ZIP_BYTES, base64ToUint8, buildZip, readZip, uint8ToBase64, utf8Decode } from '../docx/zip';
 import { getDatabase } from '../db/database';
-import { ocrKey } from '../ocr/text';
+import { DEFAULT_OCR_LANGUAGES, ocrKey } from '../ocr/text';
 import type { OcrLine } from '../ocr/types';
+import type { PageAnnotation } from '../imaging/annotations';
 import { documentRepository, type RestoredDocumentInput } from './DocumentRepository';
 import { folderRepository } from './FolderRepository';
+import { ocrService } from './OcrService';
 import { signatureRepository } from './SignatureRepository';
 import { pageTextRepository } from './PageTextRepository';
 import { storageService } from './StorageService';
@@ -85,7 +87,7 @@ export class BackupService {
   /** Timestamp (ms) of the last backup this device created, or null. */
   async getLastBackupAt(): Promise<number | null> {
     try {
-      const raw = await SecureStore.getItemAsync(LAST_BACKUP_KEY);
+      const raw = await SecureStore.getItemAsync(LAST_BACKUP_KEY, LAST_BACKUP_OPTS);
       const value = raw ? Number(raw) : NaN;
       return Number.isFinite(value) && value > 0 ? value : null;
     } catch {
@@ -157,13 +159,19 @@ export class BackupService {
     // Refuse early (before any big buffer exists) when the archive cannot fit on disk.
     await this.assertDiskHeadroom(totalBytes);
 
+    const ocrLanguages = await ocrService.getLanguages();
     let processedPages = 0;
+    const seenPaths = new Set<string>();
 
     for (const item of docDataList) {
       const pageEntries: BackupPageEntry[] = [];
 
       for (const p of item.pages) {
-        const originalPath = `originals/doc_${item.doc.id}_p${p.pageNumber}.jpg`;
+        let originalPath = `originals/doc_${item.doc.id}_p${p.pageNumber}.jpg`;
+        if (seenPaths.has(originalPath)) {
+          originalPath = `originals/doc_${item.doc.id}_p${p.pageNumber}_${p.id}.jpg`;
+        }
+        seenPaths.add(originalPath);
         {
           // scoped so the base64 string is garbage-collectable before the next page is read
           const b64 = await storageService.readBase64(p.originalUri);
@@ -173,7 +181,7 @@ export class BackupService {
         // Only text that is current for the page state is exported; stale text must never be blessed.
         const ocrRec = await pageTextRepository.get(p.id);
         const ocrText =
-          ocrRec && ocrRec.key === ocrKey(p)
+          ocrRec && ocrRec.key === ocrKey(p, ocrLanguages)
             ? {
                 ocrKey: ocrRec.key,
                 engine: ocrRec.engine,
@@ -419,7 +427,13 @@ export class BackupService {
     // 3: stage files
     const staged: string[] = [];
     const prepared: RestoredDocumentInput[] = [];
-    const ocrRecords: { pageId: string; entry: NonNullable<BackupPageEntry['ocrText']>; key: string }[] = [];
+    const ocrRecords: {
+      pageId: string;
+      entry: NonNullable<BackupPageEntry['ocrText']>;
+      key: string;
+      languages: string[];
+      annotations?: PageAnnotation[];
+    }[] = [];
     const usedPageIds = new Set<string>(await documentRepository.getAllPageIds());
     let stagedPages = 0;
     try {
@@ -454,14 +468,25 @@ export class BackupService {
           });
 
           if (p.ocrText) {
+            const parsedLangs = (p.ocrText.languages ?? '')
+              .split(',')
+              .map((s) => s.trim())
+              .filter(Boolean);
+            const resolvedLangs = parsedLangs.length > 0 ? parsedLangs : [...DEFAULT_OCR_LANGUAGES];
             // v2 manifests only contain text that was current at backup time → re-key it for the new
             // file name (ocrKey hashes the file URI, so the old key never matches a restored page).
             // v1 manifests cannot be verified: their key is kept as it was and simply counts as stale.
             const key =
               manifest.version >= 2
-                ? ocrKey({ originalUri: savedUri, corners: p.corners, rotation: p.rotation })
+                ? ocrKey({ originalUri: savedUri, corners: p.corners, rotation: p.rotation }, resolvedLangs)
                 : p.ocrText.ocrKey;
-            ocrRecords.push({ pageId: resolvedPageId, entry: p.ocrText, key });
+            ocrRecords.push({
+              pageId: resolvedPageId,
+              entry: p.ocrText,
+              key,
+              languages: resolvedLangs,
+              annotations: p.annotations,
+            });
           }
 
           stagedPages += 1;
@@ -537,8 +562,9 @@ export class BackupService {
           await pageTextRepository.save(rec.pageId, {
             key: rec.key,
             engine: rec.entry.engine,
-            languages: rec.entry.languages ? rec.entry.languages.split(',') : [],
+            languages: rec.languages,
             lines,
+            annotations: rec.annotations,
           });
         }
       });
