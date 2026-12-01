@@ -1,7 +1,8 @@
-import React, { useState, useEffect, useLayoutEffect, useCallback, useRef } from 'react';
+import React, { useState, useEffect, useLayoutEffect, useCallback, useMemo, useRef } from 'react';
 import {
   View,
   Text,
+  TextInput,
   StyleSheet,
   TouchableOpacity,
   Image,
@@ -13,7 +14,7 @@ import {
 import { Stack, useRouter, useLocalSearchParams, useFocusEffect } from 'expo-router';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { Icon } from '../../src/components/ui/Icon';
-import { useTheme, capsule } from '../../src/theme';
+import { useTheme, capsule, corner, hairline } from '../../src/theme';
 import { useTranslation } from '../../src/i18n';
 import {
   documentRepository,
@@ -32,6 +33,10 @@ import {
 } from '../../src/types';
 import { FILTER_ORDER } from '../../src/imaging/filters';
 import { nextRotation } from '../../src/imaging/pageState';
+import { findMatchingWordBoxes } from '../../src/ocr/highlight';
+import { ocrKey } from '../../src/ocr/text';
+import type { PageTextRecord } from '../../src/ocr/types';
+import { UndoStack } from '../../src/utils/undoStack';
 import { adjustSheetSession } from '../../src/components/adjustSheetSession';
 import {
   FilterStrip,
@@ -48,13 +53,27 @@ import type { PageAnnotation } from '../../src/types';
 const { width: SCREEN_WIDTH } = Dimensions.get('window');
 const PAGINATION_PILL_HEIGHT = 34;
 
+type PageUndoSnapshot = Pick<DocumentPage, 'filter' | 'rotation' | 'adjustments' | 'pageFormat'>;
+
+const snapshotOf = (p: DocumentPage): PageUndoSnapshot => ({
+  filter: p.filter,
+  rotation: p.rotation,
+  adjustments: p.adjustments,
+  pageFormat: p.pageFormat,
+});
+
 const thumbKeyOf = (p: DocumentPage) =>
   `${p.id}|${p.originalUri}|${JSON.stringify(p.corners)}|${p.rotation}|${p.pageFormat}|${JSON.stringify(p.adjustments)}|${JSON.stringify(p.annotations ?? [])}`;
 
 export default function DocumentDetailScreen() {
   const router = useRouter();
-  const { id, initialPage } = useLocalSearchParams<{ id: string; initialPage?: string }>();
+  const { id, initialPage, highlightQuery } = useLocalSearchParams<{
+    id: string;
+    initialPage?: string;
+    highlightQuery?: string;
+  }>();
   const initialJumpDone = useRef(false);
+  const initialHighlight = typeof highlightQuery === 'string' ? highlightQuery.trim() : '';
 
   const { colors, typography, radius } = useTheme();
   const { t, formatString } = useTranslation();
@@ -71,6 +90,15 @@ export default function DocumentDetailScreen() {
   const [aspect, setAspect] = useState(1 / Math.SQRT2);
   // Freshly imported pages without a detected document edge (review banner)
   const [reviewIds, setReviewIds] = useState<string[]>([]);
+
+  // In-document OCR Find & Highlight
+  const [isFindVisible, setIsFindVisible] = useState(initialHighlight.length > 0);
+  const [findQuery, setFindQuery] = useState(initialHighlight);
+  const [pageOcrRecord, setPageOcrRecord] = useState<PageTextRecord | null>(null);
+
+  // Per-page Undo/Redo history for filter / rotation / adjustments / pageFormat
+  const undoStacksRef = useRef<Map<string, UndoStack<PageUndoSnapshot>>>(new Map());
+  const [, setUndoVersion] = useState(0);
 
   // Modals
   const [isPageEditorVisible, setIsPageEditorVisible] = useState(false);
@@ -150,8 +178,46 @@ export default function DocumentDetailScreen() {
   );
 
   const currentPage = pages[currentPageIndex] || null;
+  const currentOcrKey = currentPage
+    ? ocrKey({ originalUri: currentPage.originalUri, corners: currentPage.corners, rotation: currentPage.rotation })
+    : null;
   const previewKey = currentPage ? imagePipeline.previewKey(currentPage) : null;
   const isPreviewCurrent = !!currentPage && currentPage.renderKey === previewKey && currentPage.previewUri !== currentPage.originalUri;
+
+  // Load redaction-scrubbed OCR lines for the active page whenever Find is active or page/annotations/key change
+  useEffect(() => {
+    if (!document || !currentPage) {
+      setPageOcrRecord(null);
+      return;
+    }
+    let active = true;
+    const loadPageOcr = async () => {
+      try {
+        const map = await ocrService.textForDocument(document.id, [currentPage]);
+        if (active) setPageOcrRecord(map.get(currentPage.id) ?? null);
+      } catch {
+        if (active) setPageOcrRecord(null);
+      }
+    };
+    void loadPageOcr();
+    const unsubscribe = ocrService.subscribe((e) => {
+      if (e.type === 'page' && e.documentId === document.id && e.ok) {
+        void loadPageOcr();
+      }
+    });
+    return () => {
+      active = false;
+      unsubscribe();
+    };
+  }, [document?.id, currentPage?.id, currentOcrKey, currentPage?.annotations]);
+
+  const highlightBoxes = useMemo(() => {
+    if (!currentPage || !currentOcrKey || !pageOcrRecord) return [];
+    if (pageOcrRecord.pageId !== currentPage.id || pageOcrRecord.key !== currentOcrKey) return [];
+    const q = findQuery.trim();
+    if (!q) return [];
+    return findMatchingWordBoxes(pageOcrRecord.lines, q);
+  }, [currentPage, currentOcrKey, pageOcrRecord, findQuery]);
 
   // Render the current page preview + filter thumbnails first (with background OCR paused),
   // then kick OCR and render the remaining pages in the background.
@@ -209,11 +275,55 @@ export default function DocumentDetailScreen() {
   const thumbKey = currentPage ? thumbKeyOf(currentPage) : '';
   const thumbnails = thumbState.key === thumbKey ? thumbState.map : {};
 
-  const updateCurrent = async (patch: Partial<Pick<DocumentPage, 'filter' | 'rotation' | 'adjustments'>>) => {
+  const getUndoStack = useCallback((page: DocumentPage): UndoStack<PageUndoSnapshot> => {
+    let stack = undoStacksRef.current.get(page.id);
+    if (!stack) {
+      stack = new UndoStack<PageUndoSnapshot>(snapshotOf(page));
+      undoStacksRef.current.set(page.id, stack);
+    }
+    return stack;
+  }, []);
+
+  const currentUndoStack = currentPage ? undoStacksRef.current.get(currentPage.id) ?? null : null;
+  const canUndo = currentUndoStack?.canUndo ?? false;
+  const canRedo = currentUndoStack?.canRedo ?? false;
+
+  const updateCurrent = async (
+    patch: Partial<Pick<DocumentPage, 'filter' | 'rotation' | 'adjustments' | 'pageFormat'>>
+  ) => {
     if (!currentPage) return;
+    const stack = getUndoStack(currentPage);
     const next = { ...currentPage, ...patch };
+    stack.push(snapshotOf(next));
+    setUndoVersion((v) => v + 1);
     replacePage(next);
     await documentRepository.updatePage(currentPage.id, patch);
+  };
+
+  const handleUndo = async () => {
+    if (!currentPage) return;
+    const stack = undoStacksRef.current.get(currentPage.id);
+    if (!stack) return;
+    const prevSnapshot = stack.undo();
+    if (!prevSnapshot) return;
+    const rotationChanged = prevSnapshot.rotation !== currentPage.rotation;
+    setUndoVersion((v) => v + 1);
+    replacePage({ ...currentPage, ...prevSnapshot });
+    await documentRepository.updatePage(currentPage.id, prevSnapshot);
+    if (rotationChanged) ocrService.kick();
+  };
+
+  const handleRedo = async () => {
+    if (!currentPage) return;
+    const stack = undoStacksRef.current.get(currentPage.id);
+    if (!stack) return;
+    const nextSnapshot = stack.redo();
+    if (!nextSnapshot) return;
+    const rotationChanged = nextSnapshot.rotation !== currentPage.rotation;
+    setUndoVersion((v) => v + 1);
+    replacePage({ ...currentPage, ...nextSnapshot });
+    await documentRepository.updatePage(currentPage.id, nextSnapshot);
+    if (rotationChanged) ocrService.kick();
   };
 
   const handleSelectFilter = async (newFilter: FilterType) => {
@@ -476,6 +586,11 @@ export default function DocumentDetailScreen() {
     <SafeAreaView style={[styles.container, { backgroundColor: colors.background }]} edges={['bottom']}>
       <Stack.Screen options={{ title: document.title }} />
       <Stack.Toolbar placement="right">
+        <Stack.Toolbar.Button
+          icon="magnifyingglass"
+          accessibilityLabel={t.filters.findInDocument}
+          onPress={() => setIsFindVisible((v) => !v)}
+        />
         <Stack.Toolbar.Button icon="square.and.arrow.up" accessibilityLabel={t.export.title}
           onPress={() => router.push({ pathname: '/sheets/export', params: { documentId: document.id, pageIndex: String(currentPageIndex) } })} />
         <Stack.Toolbar.Menu icon="ellipsis.circle" accessibilityLabel={t.library.options}>
@@ -515,6 +630,62 @@ export default function DocumentDetailScreen() {
           }}>{t.library.deleteDocument}</Stack.Toolbar.MenuAction>
         </Stack.Toolbar.Menu>
       </Stack.Toolbar>
+
+      {/* In-document OCR Find bar */}
+      {isFindVisible ? (
+        <View
+          style={[
+            styles.findBar,
+            corner(radius.md),
+            {
+              backgroundColor: colors.surface,
+              borderColor: colors.borderLight,
+            },
+          ]}
+        >
+          <Icon name="magnifyingglass" size={16} color={colors.textMuted} />
+          <TextInput
+            value={findQuery}
+            onChangeText={setFindQuery}
+            placeholder={t.filters.findPlaceholder}
+            placeholderTextColor={colors.textMuted}
+            style={[styles.findInput, { color: colors.textPrimary }]}
+            autoCorrect={false}
+            returnKeyType="search"
+            accessibilityLabel={t.filters.findInDocument}
+          />
+          {findQuery.trim().length > 0 ? (
+            <Text style={[typography.caption1, { color: highlightBoxes.length > 0 ? colors.primary : colors.textMuted, fontWeight: '600' }]}>
+              {highlightBoxes.length === 0
+                ? t.filters.findNoMatches
+                : highlightBoxes.length === 1
+                  ? t.filters.findMatchOne
+                  : formatString(t.filters.findMatches, { count: highlightBoxes.length })}
+            </Text>
+          ) : null}
+          {findQuery.length > 0 ? (
+            <TouchableOpacity
+              onPress={() => setFindQuery('')}
+              hitSlop={{ top: 10, bottom: 10, left: 8, right: 8 }}
+              accessibilityRole="button"
+              accessibilityLabel={t.common.reset}
+            >
+              <Icon name="xmark.circle.fill" size={16} color={colors.textMuted} />
+            </TouchableOpacity>
+          ) : null}
+          <TouchableOpacity
+            onPress={() => {
+              setFindQuery('');
+              setIsFindVisible(false);
+            }}
+            style={styles.findCloseButton}
+            accessibilityRole="button"
+            accessibilityLabel={t.common.close}
+          >
+            <Icon name="xmark" size={16} color={colors.textSecondary} />
+          </TouchableOpacity>
+        </View>
+      ) : null}
 
       {/* Review hint: imported pages where no document edge was found */}
       {reviewPages.length > 0 ? (
@@ -564,6 +735,24 @@ export default function DocumentDetailScreen() {
                 }}
               />
             ) : null}
+            {!isRendering && showUri && highlightBoxes.length > 0 ? (
+              <View pointerEvents="none" style={StyleSheet.absoluteFill}>
+                {highlightBoxes.map((b, idx) => (
+                  <View
+                    key={`${idx}-${b.x}-${b.y}`}
+                    style={[
+                      styles.ocrHighlightBox,
+                      {
+                        left: `${b.x * 100}%`,
+                        top: `${b.y * 100}%`,
+                        width: `${b.w * 100}%`,
+                        height: `${b.h * 100}%`,
+                      },
+                    ]}
+                  />
+                ))}
+              </View>
+            ) : null}
             {isRendering || !showUri ? (
               <View style={styles.processingOverlay}>
                 <ActivityIndicator size="large" color={colors.primary} />
@@ -610,6 +799,19 @@ export default function DocumentDetailScreen() {
         )}
 
         <View style={styles.quickActionRow}>
+          {(canUndo || canRedo) ? (
+            <TouchableOpacity
+              activeOpacity={0.7}
+              disabled={!canUndo}
+              onPress={handleUndo}
+              style={[styles.undoButton, { backgroundColor: colors.surfaceSubdued, opacity: canUndo ? 1 : 0.35 }]}
+              accessibilityRole="button"
+              accessibilityLabel={t.filters.undo}
+              accessibilityState={{ disabled: !canUndo }}
+            >
+              <Icon name="arrow.uturn.backward" size={18} color={colors.textPrimary} />
+            </TouchableOpacity>
+          ) : null}
           <TouchableOpacity
             activeOpacity={0.7}
             onPress={() => setIsAnnotationModalVisible(true)}
@@ -618,6 +820,19 @@ export default function DocumentDetailScreen() {
             <Icon name="signature" size={18} color={colors.primary} />
             <Text style={[typography.subhead, styles.addMoreText, { color: colors.primary }]}>{t.annotations.insertSignature}</Text>
           </TouchableOpacity>
+          {(canUndo || canRedo) ? (
+            <TouchableOpacity
+              activeOpacity={0.7}
+              disabled={!canRedo}
+              onPress={handleRedo}
+              style={[styles.undoButton, { backgroundColor: colors.surfaceSubdued, opacity: canRedo ? 1 : 0.35 }]}
+              accessibilityRole="button"
+              accessibilityLabel={t.filters.redo}
+              accessibilityState={{ disabled: !canRedo }}
+            >
+              <Icon name="arrow.uturn.forward" size={18} color={colors.textPrimary} />
+            </TouchableOpacity>
+          ) : null}
         </View>
       </View>
 
@@ -770,5 +985,41 @@ const styles = StyleSheet.create({
   },
   reviewClose: {
     padding: 2,
+  },
+  findBar: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    marginHorizontal: 16,
+    marginTop: 6,
+    marginBottom: 4,
+    paddingHorizontal: 12,
+    minHeight: 44,
+    borderWidth: hairline,
+    gap: 8,
+  },
+  findInput: {
+    flex: 1,
+    minHeight: 36,
+    fontSize: 15,
+  },
+  findCloseButton: {
+    minWidth: 32,
+    minHeight: 32,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  ocrHighlightBox: {
+    position: 'absolute',
+    backgroundColor: 'rgba(255, 214, 10, 0.42)',
+    borderColor: 'rgba(255, 184, 0, 0.75)',
+    borderWidth: hairline,
+  },
+  undoButton: {
+    minWidth: 44,
+    minHeight: 44,
+    ...capsule(44),
+    alignItems: 'center',
+    justifyContent: 'center',
+    marginTop: 8,
   },
 });

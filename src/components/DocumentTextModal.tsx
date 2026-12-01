@@ -1,14 +1,14 @@
-import React, { useEffect, useRef, useState } from 'react';
-import { ActivityIndicator, FlatList, Share, StyleSheet, Text, TouchableOpacity, View } from 'react-native';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
+import { ActivityIndicator, FlatList, Share, StyleSheet, Text, TextInput, TouchableOpacity, View } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import * as Clipboard from 'expo-clipboard';
-import { corner, hairline, radius, useTheme } from '../theme';
+import { capsule, corner, hairline, radius, useTheme } from '../theme';
 import { Button, Card, Chip, Icon } from './ui';
 import { useTranslation } from '../i18n';
 import { isUnlocked } from '../entitlements';
 import { documentRepository } from '../services/DocumentRepository';
 import { ocrService } from '../services/OcrService';
-import { documentText } from '../ocr/text';
+import { documentText, normalizeForSearch } from '../ocr/text';
 import type { PageTextRecord } from '../ocr/types';
 import type { Document, DocumentPage } from '../types';
 import { haptics } from '../utils/haptics';
@@ -32,6 +32,7 @@ export const DocumentTextModal: React.FC<DocumentTextModalProps> = ({ document, 
   // id of the document whose data is shown (spinner until the first load of a document)
   const [loadedFor, setLoadedFor] = useState<string | null>(null);
   const [copied, setCopied] = useState<string | null>(null);
+  const [filterQuery, setFilterQuery] = useState('');
   const copiedTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
   const available = ocrService.available;
   const docId = document?.id ?? null;
@@ -39,6 +40,7 @@ export const DocumentTextModal: React.FC<DocumentTextModalProps> = ({ document, 
 
   // Load on mount; reload whenever a page of this document was recognized
   useEffect(() => {
+    setFilterQuery('');
     if (!docId) return;
     let active = true;
     const load = async () => {
@@ -77,6 +79,31 @@ export const DocumentTextModal: React.FC<DocumentTextModalProps> = ({ document, 
 
   const pageLabel = (index: number) => formatString(t.ocr.pageLabel, { page: index + 1 });
   const allText = documentText(pages.map((p, i) => ({ label: pageLabel(i), text: texts.get(p.id)?.text })));
+
+  const queryWords = useMemo(
+    () => normalizeForSearch(filterQuery).split(' ').filter((w) => w.length > 0),
+    [filterQuery]
+  );
+  const isFiltering = queryWords.length > 0;
+
+  const visiblePages = useMemo(() => {
+    if (!isFiltering) return pages.map((page, index) => ({ page, index }));
+    const out: { page: DocumentPage; index: number }[] = [];
+    pages.forEach((page, index) => {
+      const text = texts.get(page.id)?.text ?? '';
+      if (!text.trim()) return;
+      const matchingLines = text
+        .split('\n')
+        .filter((line) => {
+          const norm = normalizeForSearch(line);
+          return norm.length > 0 && queryWords.every((qw) => norm.includes(qw));
+        });
+      if (matchingLines.length > 0) {
+        out.push({ page, index });
+      }
+    });
+    return out;
+  }, [isFiltering, pages, texts, queryWords]);
 
   const invoiceData = React.useMemo(() => {
     if (!isUnlocked('ocr_search') || !allText) return null;
@@ -118,12 +145,40 @@ export const DocumentTextModal: React.FC<DocumentTextModalProps> = ({ document, 
 
   const notice = !available ? t.ocr.unavailable : !enabled ? t.ocr.disabledHint : null;
 
-  const renderPage = ({ item, index }: { item: DocumentPage; index: number }) => {
-    const record = texts.get(item.id);
-    const text = record?.text.trim() ?? '';
-    const failed = !record && ocrService.hasFailed(item);
+  const renderHighlightedLine = (line: string, lineIdx: number) => {
+    const tokens = line.split(/(\s+)/);
+    return (
+      <Text key={lineIdx} selectable style={[typography.body, { color: colors.textPrimary }]}>
+        {tokens.map((token, tIdx) => {
+          if (!token.trim()) return token;
+          const normToken = normalizeForSearch(token);
+          const matched = normToken.length > 0 && queryWords.some((qw) => normToken.includes(qw));
+          if (!matched) return token;
+          return (
+            <Text key={tIdx} style={styles.highlightToken}>
+              {token}
+            </Text>
+          );
+        })}
+        {'\n'}
+      </Text>
+    );
+  };
+
+  const renderPage = ({ item }: { item: { page: DocumentPage; index: number } }) => {
+    const { page, index } = item;
+    const record = texts.get(page.id);
+    const rawText = record?.text.trim() ?? '';
+    const matchingLines = isFiltering
+      ? rawText.split('\n').filter((line) => {
+          const norm = normalizeForSearch(line);
+          return norm.length > 0 && queryWords.every((qw) => norm.includes(qw));
+        })
+      : [];
+    const text = isFiltering ? matchingLines.join('\n') : rawText;
+    const failed = !record && ocrService.hasFailed(page);
     let status: React.ReactNode = null;
-    if (record && !text) status = <Text style={[typography.footnote, { color: colors.textMuted }]}>{t.ocr.noText}</Text>;
+    if (record && !rawText) status = <Text style={[typography.footnote, { color: colors.textMuted }]}>{t.ocr.noText}</Text>;
     else if (!record && available && enabled && failed) {
       status = (
         <View style={styles.statusRow}>
@@ -149,14 +204,18 @@ export const DocumentTextModal: React.FC<DocumentTextModalProps> = ({ document, 
           <Text style={[typography.headline, { color: colors.textPrimary }]}>{pageLabel(index)}</Text>
           {text ? (
             <Chip
-              onPress={() => copy(item.id, text)}
-              icon={copied === item.id ? 'checkmark' : 'doc.on.doc'}
-              label={copied === item.id ? t.ocr.copied : t.ocr.copyPage}
+              onPress={() => copy(page.id, text)}
+              icon={copied === page.id ? 'checkmark' : 'doc.on.doc'}
+              label={copied === page.id ? t.ocr.copied : t.ocr.copyPage}
               tint={colors.primary}
             />
           ) : null}
         </View>
-        {text ? (
+        {isFiltering && matchingLines.length > 0 ? (
+          <Text selectable style={[typography.body, styles.pageText, { color: colors.textPrimary }]}>
+            {matchingLines.map((line, lIdx) => renderHighlightedLine(line, lIdx))}
+          </Text>
+        ) : text ? (
           <Text selectable style={[typography.body, styles.pageText, { color: colors.textPrimary }]}>
             {text}
           </Text>
@@ -270,18 +329,50 @@ export const DocumentTextModal: React.FC<DocumentTextModalProps> = ({ document, 
           </View>
         ) : null}
 
+        {loaded && pages.length > 0 ? (
+          <View style={[styles.searchBar, { backgroundColor: colors.searchBackground }]}>
+            <Icon name="magnifyingglass" size={16} color={colors.textMuted} />
+            <TextInput
+              value={filterQuery}
+              onChangeText={setFilterQuery}
+              placeholder={t.search.filterTextPlaceholder}
+              placeholderTextColor={colors.textMuted}
+              style={[styles.searchInput, { color: colors.textPrimary }]}
+              autoCorrect={false}
+              returnKeyType="search"
+              accessibilityLabel={t.search.filterTextPlaceholder}
+            />
+            {filterQuery.length > 0 ? (
+              <TouchableOpacity
+                onPress={() => setFilterQuery('')}
+                hitSlop={{ top: 10, bottom: 10, left: 10, right: 10 }}
+                accessibilityRole="button"
+                accessibilityLabel={t.common.reset}
+              >
+                <Icon name="xmark.circle.fill" size={16} color={colors.textMuted} />
+              </TouchableOpacity>
+            ) : null}
+          </View>
+        ) : null}
+
         {!loaded ? (
           <View style={styles.center}>
             <ActivityIndicator size="small" color={colors.primary} />
           </View>
+        ) : isFiltering && visiblePages.length === 0 ? (
+          <View style={styles.center}>
+            <Text style={[typography.body, { color: colors.textSecondary, textAlign: 'center', paddingHorizontal: 24 }]}>
+              {t.search.noTextMatches}
+            </Text>
+          </View>
         ) : (
           <FlatList
-            data={pages}
-            keyExtractor={(p) => p.id}
+            data={visiblePages}
+            keyExtractor={(item) => item.page.id}
             renderItem={renderPage}
-            ListHeaderComponent={renderInvoiceSummary}
+            ListHeaderComponent={isFiltering ? undefined : renderInvoiceSummary}
             contentContainerStyle={styles.list}
-            extraData={[texts, copied, enabled]}
+            extraData={[texts, copied, enabled, filterQuery]}
             contentInsetAdjustmentBehavior="automatic"
           />
         )}
@@ -373,5 +464,24 @@ const styles = StyleSheet.create({
     paddingHorizontal: 16,
     paddingTop: 12,
     paddingBottom: 8,
+  },
+  searchBar: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    height: 40,
+    ...capsule(40),
+    marginHorizontal: 16,
+    marginTop: 12,
+    paddingHorizontal: 12,
+    gap: 8,
+  },
+  searchInput: {
+    flex: 1,
+    height: '100%',
+    fontSize: 15,
+  },
+  highlightToken: {
+    backgroundColor: 'rgba(255, 214, 10, 0.45)',
+    fontWeight: '700',
   },
 });
