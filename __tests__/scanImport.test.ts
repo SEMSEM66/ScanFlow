@@ -18,7 +18,11 @@ const mockRepo = {
   create: jest.fn<AsyncFn>(),
 };
 const mockImportPages = jest.fn<AsyncFn>();
+const mockGetImportContentAnalyses = jest.fn();
 const mockDeleteTempFile = jest.fn<AsyncFn>();
+const mockMoveInto = jest.fn<AsyncFn>();
+const mockDeleteFile = jest.fn<AsyncFn>();
+const mockReadBase64 = jest.fn<AsyncFn>();
 
 // jest.mock is hoisted above the imports: the factories run before the mock
 // objects above are initialised, so they only reference them lazily (getters / closures)
@@ -27,8 +31,30 @@ jest.mock('../src/services/DocumentRepository', () => ({
     return mockRepo;
   },
 }));
-jest.mock('../src/services/PageRenderService', () => ({ importPages: (...args: unknown[]) => mockImportPages(...args) }));
-jest.mock('../src/services/StorageService', () => ({ storageService: { deleteTempFile: (uri: string) => mockDeleteTempFile(uri) } }));
+jest.mock('../src/services/PageRenderService', () => ({
+  importPages: (...args: unknown[]) => mockImportPages(...args),
+  getImportContentAnalyses: (...args: unknown[]) => mockGetImportContentAnalyses(...args),
+}));
+jest.mock('../src/services/StorageService', () => ({
+  storageService: {
+    deleteTempFile: (uri: string) => mockDeleteTempFile(uri),
+    moveInto: (...args: unknown[]) => mockMoveInto(...args),
+    deleteFile: (uri: string) => mockDeleteFile(uri),
+    readBase64: (uri: string) => mockReadBase64(uri),
+  },
+}));
+jest.mock('expo-image-manipulator', () => ({
+  SaveFormat: { JPEG: 'jpeg' },
+  ImageManipulator: {
+    manipulate: () => ({
+      renderAsync: async () => ({
+        saveAsync: async () => ({ uri: 'file:///cache/baked.jpg', width: 800, height: 1120 }),
+        release: () => undefined,
+      }),
+      release: () => undefined,
+    }),
+  },
+}));
 jest.mock('../src/utils/haptics', () => ({
   haptics: {
     selection: jest.fn(),
@@ -186,4 +212,51 @@ test('notices merge optional blankPageIds and sidewaysPageIds when present', () 
     blankPageIds: ['a'],
     sidewaysPageIds: ['b'],
   });
+});
+
+test('saveScan forwards blankPageIds and sidewaysPageIds and suppresses sideways when blank', async () => {
+  const pages = imported(3);
+  mockImportPages.mockResolvedValue(pages);
+  mockGetImportContentAnalyses.mockReturnValue([
+    { isLikelyBlank: true, isLikelySideways: true, inkFraction: 0, orientationRatio: 0.2 },
+    { isLikelyBlank: false, isLikelySideways: true, inkFraction: 0.1, orientationRatio: 0.4 },
+    { isLikelyBlank: false, isLikelySideways: false, inkFraction: 0.1, orientationRatio: 1.5 },
+  ]);
+  mockRepo.create.mockResolvedValue({ id: 'doc_new' });
+  mockRepo.getById.mockResolvedValue({
+    document: { id: 'doc_new' },
+    pages: [page('p1', 'doc_new'), page('p2', 'doc_new'), page('p3', 'doc_new')],
+  });
+
+  await saveScan({ uris: ['a', 'b', 'c'], detect: false, title: 'Analyzed' });
+
+  expect(scanNotices.take('doc_new')).toEqual({
+    pageIds: ['p1', 'p2', 'p3'],
+    undetectedPageIds: [],
+    blankPageIds: ['p1'],
+    sidewaysPageIds: ['p2'],
+  });
+});
+
+test('ImagePipelineService.importImage runs zero extra decodes when detect is true', async () => {
+  // eslint-disable-next-line @typescript-eslint/no-require-imports
+  const { ImagePipelineService } = require('../src/services/ImagePipelineService');
+  const fakeSkImage = {
+    width: () => 400,
+    height: () => 560,
+    dispose: jest.fn(),
+  };
+  const fakePipeline = new ImagePipelineService({} as never);
+  mockMoveInto.mockResolvedValue('file:///doc/scanflow/orig.jpg');
+  const decodeSpy = jest.spyOn(fakePipeline, 'decodeFile').mockResolvedValue(fakeSkImage);
+  const blankRgba = new Uint8Array(400 * 560 * 4).fill(255);
+  jest.spyOn(fakePipeline.r, 'downscale').mockReturnValue(fakeSkImage);
+  jest.spyOn(fakePipeline.r, 'readRgba').mockReturnValue({ data: blankRgba, width: 400, height: 560 });
+
+  const res = await fakePipeline.importImage('file:///cache/raw.jpg', { detect: true });
+
+  expect(decodeSpy).toHaveBeenCalledTimes(1);
+  expect(res.contentAnalysis).not.toBeNull();
+  expect(res.contentAnalysis?.isLikelyBlank).toBe(true);
+  expect(res.contentAnalysis?.isLikelySideways).toBe(false);
 });

@@ -1,6 +1,6 @@
 import type { FilterType, NewPageInput } from '../types';
 import { documentRepository } from './DocumentRepository';
-import { importPages } from './PageRenderService';
+import { getImportContentAnalyses, importPages } from './PageRenderService';
 import { storageService } from './StorageService';
 import { haptics } from '../utils/haptics';
 
@@ -33,6 +33,8 @@ export interface SaveScanOptions extends ScanTarget {
   titleAuto?: boolean;
   /** Initial filter for newly imported pages (defaults to 'auto'; 'original' for imported PDFs). */
   defaultFilter?: FilterType;
+  /** Optional abort signal to cancel an in-flight import cleanly. */
+  signal?: AbortSignal;
   onProgress?: (current: number, total: number) => void;
 }
 
@@ -103,8 +105,12 @@ export async function saveScan(options: SaveScanOptions): Promise<SavedScan> {
   const replaced = replacePageId ? await documentRepository.getPage(replacePageId) : null;
   if (replacePageId && !replaced) throw new Error(`saveScan: page ${replacePageId} not found`);
 
-  // importPages removes its files again if one image fails
-  const pages = await importPages(uris, onProgress, { detect, defaultFilter: options.defaultFilter });
+  // importPages removes its files again if one image fails or is aborted
+  const importOptions: { detect: boolean; defaultFilter?: FilterType; signal?: AbortSignal } = { detect };
+  if (options.defaultFilter !== undefined) importOptions.defaultFilter = options.defaultFilter;
+  if (options.signal !== undefined) importOptions.signal = options.signal;
+  const pages = await importPages(uris, onProgress, importOptions);
+  const analyses = typeof getImportContentAnalyses === 'function' ? getImportContentAnalyses(pages) : undefined;
   let result: SavedScan;
   if (replaced) {
     const [first, ...rest] = pages;
@@ -142,7 +148,20 @@ export async function saveScan(options: SaveScanOptions): Promise<SavedScan> {
   }
 
   for (const uri of uris) await storageService.deleteTempFile(uri);
-  scanNotices.push(result.documentId, { pageIds: result.pageIds, undetectedPageIds: result.undetectedPageIds });
+  const blankPageIds = analyses
+    ? result.pageIds.filter((_, i) => analyses[i]?.isLikelyBlank === true)
+    : [];
+  // Debate Guard: never suggest rotating a page that is likely blank
+  const sidewaysPageIds = analyses
+    ? result.pageIds.filter((_, i) => analyses[i]?.isLikelySideways === true && !analyses[i]?.isLikelyBlank)
+    : [];
+  const notice: ScanNotice = {
+    pageIds: result.pageIds,
+    undetectedPageIds: result.undetectedPageIds,
+  };
+  if (blankPageIds.length > 0) notice.blankPageIds = blankPageIds;
+  if (sidewaysPageIds.length > 0) notice.sidewaysPageIds = sidewaysPageIds;
+  scanNotices.push(result.documentId, notice);
   void haptics.success();
   return result;
 }

@@ -72,3 +72,96 @@ describe('PdfToolkitService pure URI & filename helpers (M1)', () => {
     expect(res).toEqual({ status: 'unavailable' });
   });
 });
+
+describe('PdfToolkitService cancellable import & folderId routing (PROD2-2)', () => {
+  beforeEach(() => {
+    jest.clearAllMocks();
+  });
+
+  it('aborts in Phase 1 (rasterization) with zero DB rows and cleans up rendered temp files', async () => {
+    // eslint-disable-next-line @typescript-eslint/no-require-imports
+    const ocrModule = require('../modules/scanflow-ocr');
+    // eslint-disable-next-line @typescript-eslint/no-require-imports
+    const { saveScan } = require('../src/services/ScanImportService');
+    // eslint-disable-next-line @typescript-eslint/no-require-imports
+    const { storageService } = require('../src/services/StorageService');
+
+    const controller = new AbortController();
+    let renderCount = 0;
+    ocrModule.ScanFlowOcr = {
+      getPdfInfoAsync: jest.fn(async () => ({ pageCount: 4, isLocked: false, title: 'Big PDF' })),
+      renderPdfPageAsync: jest.fn(async () => {
+        renderCount++;
+        if (renderCount === 2) controller.abort();
+      }),
+    };
+
+    try {
+      const progress: Array<[number, number]> = [];
+      const res = await pdfToolkitService.importPdfFile('file:///cache/big.pdf', {
+        folderId: 'folder_work',
+        signal: controller.signal,
+        onProgress: (c, t) => progress.push([c, t]),
+      });
+
+      expect(res).toEqual({ status: 'cancelled' });
+      expect(saveScan).not.toHaveBeenCalled();
+      expect(progress).toEqual([
+        [1, 8],
+        [2, 8],
+      ]);
+      // Both rendered temp pages + source cache file cleaned up
+      expect(storageService.deleteTempFile).toHaveBeenCalledTimes(3);
+    } finally {
+      ocrModule.ScanFlowOcr = null;
+    }
+  });
+
+  it('aborts in Phase 2 (saveScan) and forwards folderId + unified monotonic progress', async () => {
+    // eslint-disable-next-line @typescript-eslint/no-require-imports
+    const ocrModule = require('../modules/scanflow-ocr');
+    // eslint-disable-next-line @typescript-eslint/no-require-imports
+    const { saveScan } = require('../src/services/ScanImportService');
+    // eslint-disable-next-line @typescript-eslint/no-require-imports
+    const { storageService } = require('../src/services/StorageService');
+
+    const controller = new AbortController();
+    ocrModule.ScanFlowOcr = {
+      getPdfInfoAsync: jest.fn(async () => ({ pageCount: 2, isLocked: false, title: 'Contract' })),
+      renderPdfPageAsync: jest.fn(async () => undefined),
+    };
+    (saveScan as jest.Mock).mockImplementationOnce(async (opts: any) => {
+      opts.onProgress?.(1, 2);
+      controller.abort();
+      const abortErr = new Error('Import aborted');
+      abortErr.name = 'AbortError';
+      throw abortErr;
+    });
+
+    try {
+      const progress: Array<[number, number]> = [];
+      const res = await pdfToolkitService.importPdfFile('file:///cache/contract.pdf', {
+        folderId: 'folder_legal',
+        signal: controller.signal,
+        onProgress: (c, t) => progress.push([c, t]),
+      });
+
+      expect(res).toEqual({ status: 'cancelled' });
+      expect(saveScan).toHaveBeenCalledWith(
+        expect.objectContaining({
+          folderId: 'folder_legal',
+          signal: controller.signal,
+        })
+      );
+      // Unified monotonic progress: Phase 1 (1..2 of 4) then Phase 2 (3 of 4)
+      expect(progress).toEqual([
+        [1, 4],
+        [2, 4],
+        [3, 4],
+      ]);
+      expect(storageService.deleteTempFile).toHaveBeenCalledTimes(3);
+    } finally {
+      ocrModule.ScanFlowOcr = null;
+    }
+  });
+});

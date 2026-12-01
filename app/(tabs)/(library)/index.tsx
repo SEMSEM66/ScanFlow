@@ -96,6 +96,8 @@ export default function LibraryScreen() {
   const [selectMode, setSelectMode] = useState(false);
   const [selectedIds, setSelectedIds] = useState<Set<string>>(new Set());
   const [toolkitBusyText, setToolkitBusyText] = useState<string | null>(null);
+  const [importCancellable, setImportCancellable] = useState(false);
+  const importAbortRef = useRef<AbortController | null>(null);
   const [trashOpen, setTrashOpen] = useState(false);
   const [trashCount, setTrashCount] = useState(0);
   const [favoritesOnly, setFavoritesOnly] = useState(false);
@@ -324,26 +326,38 @@ export default function LibraryScreen() {
       date: now.toLocaleDateString(),
       time: now.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }),
     });
-    const outcome = await pdfToolkitService.pickAndImportFiles({
-      defaultTitle,
-      onProgress: (current: number, total: number) => {
-        setToolkitBusyText(formatString(t.scan.processing, { current, total }));
-      },
-    });
-    setToolkitBusyText(null);
-    if (outcome.status === 'saved') {
-      if (selectedFolderId !== null) {
-        await documentRepository.moveToFolder(outcome.documentId, selectedFolderId);
+    const controller = new AbortController();
+    importAbortRef.current = controller;
+    setImportCancellable(true);
+    try {
+      const outcome = await pdfToolkitService.pickAndImportFiles({
+        defaultTitle,
+        folderId: selectedFolderId,
+        signal: controller.signal,
+        onProgress: (current: number, total: number) => {
+          setToolkitBusyText(formatString(t.scan.processing, { current, total }));
+        },
+      });
+      if (outcome.status === 'saved') {
+        await loadData();
+        router.push(`/document/${outcome.documentId}` as any);
+      } else if (outcome.status === 'unavailable') {
+        Alert.alert(t.library.importPdfUnavailableTitle, t.library.importPdfUnavailableMessage);
+      } else if (outcome.status === 'locked') {
+        Alert.alert(t.library.importPdfLockedTitle, t.library.importPdfLockedMessage);
+      } else if (outcome.status === 'failed') {
+        Alert.alert(t.common.error, t.library.importPdfFailed);
       }
-      await loadData();
-      router.push(`/document/${outcome.documentId}` as any);
-    } else if (outcome.status === 'unavailable') {
-      Alert.alert(t.library.importPdfUnavailableTitle, t.library.importPdfUnavailableMessage);
-    } else if (outcome.status === 'locked') {
-      Alert.alert(t.library.importPdfLockedTitle, t.library.importPdfLockedMessage);
-    } else if (outcome.status === 'failed') {
-      Alert.alert(t.common.error, t.library.importPdfFailed);
+    } finally {
+      importAbortRef.current = null;
+      setImportCancellable(false);
+      setToolkitBusyText(null);
     }
+  };
+
+  const handleCancelImport = () => {
+    importAbortRef.current?.abort();
+    announce(t.scan.importCancelled);
   };
 
   const orderedSelectedIds = documents.filter((d) => selectedIds.has(d.id)).map((d) => d.id);
@@ -520,9 +534,21 @@ export default function LibraryScreen() {
       {toolkitBusyText ? (
         <View style={[styles.busyBanner, { backgroundColor: colors.primarySubdued, borderBottomColor: colors.borderLight }]}>
           <ActivityIndicator size="small" color={colors.primary} />
-          <Text style={[typography.footnote, { color: colors.textPrimary, fontWeight: '600', marginLeft: 10 }]}>
+          <Text numberOfLines={1} style={[typography.footnote, { color: colors.textPrimary, fontWeight: '600', marginLeft: 10, flexShrink: 1 }]}>
             {toolkitBusyText}
           </Text>
+          {importCancellable ? (
+            <TouchableOpacity
+              onPress={handleCancelImport}
+              style={styles.busyCancelBtn}
+              accessibilityRole="button"
+              accessibilityLabel={t.common.cancel}
+            >
+              <Text style={[typography.footnote, { color: colors.primary, fontWeight: '700' }]}>
+                {t.common.cancel}
+              </Text>
+            </TouchableOpacity>
+          ) : null}
         </View>
       ) : null}
       <FlatList
@@ -905,9 +931,17 @@ const styles = StyleSheet.create({
     flexDirection: 'row',
     alignItems: 'center',
     justifyContent: 'center',
-    paddingVertical: 10,
+    paddingVertical: 6,
     paddingHorizontal: 16,
+    minHeight: 44,
+    gap: 8,
     borderBottomWidth: hairline,
+  },
+  busyCancelBtn: {
+    minHeight: 44,
+    paddingHorizontal: 10,
+    justifyContent: 'center',
+    alignItems: 'center',
   },
   selectionHeader: {
     flexDirection: 'row',

@@ -8,10 +8,15 @@ import { ocrService } from './OcrService';
 import { saveScan } from './ScanImportService';
 import { storageService } from './StorageService';
 
+function isAbortError(err: unknown): boolean {
+  return err instanceof Error && err.name === 'AbortError';
+}
+
 export type PdfImportOutcome =
   | { status: 'saved'; documentId: string; created: boolean; pageCount: number }
   | { status: 'unavailable' }
   | { status: 'locked' }
+  | { status: 'cancelled' }
   | { status: 'failed'; message?: string };
 
 export const PDF_IMPORT_DPI = 200;
@@ -69,6 +74,8 @@ export class PdfToolkitService {
     options: {
       title?: string;
       documentId?: string;
+      folderId?: string | null;
+      signal?: AbortSignal;
       onProgress?: (current: number, total: number) => void;
     } = {}
   ): Promise<PdfImportOutcome> {
@@ -83,6 +90,10 @@ export class PdfToolkitService {
     let workingUri = sourceUri;
 
     try {
+      if (options.signal?.aborted) {
+        return { status: 'cancelled' };
+      }
+
       // Ensure the source file is in a readable sandbox path; if it came from Documents/Inbox, copy to cache
       workingUri = await this.stageIntoCacheIfNeeded(sourceUri, 'pdf');
 
@@ -96,12 +107,19 @@ export class PdfToolkitService {
 
       const tempDir = await storageService.ensureDir(storageService.ocrTempDir);
       const batchId = `${Date.now()}_${Math.random().toString(36).substring(2, 7)}`;
+      const totalSteps = info.pageCount * 2;
 
       for (let i = 0; i < info.pageCount; i++) {
-        options.onProgress?.(i + 1, info.pageCount);
+        if (options.signal?.aborted) {
+          return { status: 'cancelled' };
+        }
+        options.onProgress?.(i + 1, totalSteps);
         const pageUri = `${tempDir}pdf_import_${batchId}_p${i + 1}.jpg`;
         await native.renderPdfPageAsync!(workingUri, i, PDF_IMPORT_DPI, pageUri);
         renderedUris.push(pageUri);
+        if (options.signal?.aborted) {
+          return { status: 'cancelled' };
+        }
         await yieldToUi();
       }
 
@@ -116,7 +134,9 @@ export class PdfToolkitService {
         defaultFilter: 'original',
         title: resolvedTitle,
         documentId: options.documentId,
-        onProgress: options.onProgress,
+        folderId: options.folderId,
+        signal: options.signal,
+        onProgress: (current) => options.onProgress?.(info.pageCount + current, totalSteps),
       });
 
       return {
@@ -126,6 +146,9 @@ export class PdfToolkitService {
         pageCount: saved.pageIds.length,
       };
     } catch (err) {
+      if (isAbortError(err) || options.signal?.aborted) {
+        return { status: 'cancelled' };
+      }
       const msg = err instanceof Error ? err.message : String(err);
       if (msg.toLowerCase().includes('password-locked')) {
         return { status: 'locked' };
@@ -154,11 +177,16 @@ export class PdfToolkitService {
     options: {
       title: string;
       documentId?: string;
+      folderId?: string | null;
+      signal?: AbortSignal;
       onProgress?: (current: number, total: number) => void;
     }
   ): Promise<PdfImportOutcome> {
     const stagedUris: string[] = [];
     try {
+      if (options.signal?.aborted) {
+        return { status: 'cancelled' };
+      }
       for (const u of sourceUris) {
         const ext = stripUriQueryAndFragment(u).split('.').pop() || 'jpg';
         stagedUris.push(await this.stageIntoCacheIfNeeded(u, ext));
@@ -168,6 +196,8 @@ export class PdfToolkitService {
         detect: true,
         title: options.title,
         documentId: options.documentId,
+        folderId: options.folderId,
+        signal: options.signal,
         onProgress: options.onProgress,
       });
       ocrService.kick(400);
@@ -178,6 +208,9 @@ export class PdfToolkitService {
         pageCount: saved.pageIds.length,
       };
     } catch (err) {
+      if (isAbortError(err) || options.signal?.aborted) {
+        return { status: 'cancelled' };
+      }
       safeError('[PdfToolkitService] importImageFiles failed:', err);
       return { status: 'failed' };
     } finally {
@@ -197,8 +230,13 @@ export class PdfToolkitService {
   async pickAndImportFiles(options: {
     defaultTitle: string;
     documentId?: string;
+    folderId?: string | null;
+    signal?: AbortSignal;
     onProgress?: (current: number, total: number) => void;
-  }): Promise<PdfImportOutcome | { status: 'cancelled' }> {
+  }): Promise<PdfImportOutcome> {
+    if (options.signal?.aborted) {
+      return { status: 'cancelled' };
+    }
     const picked = await DocumentPicker.getDocumentAsync({
       type: ['application/pdf', 'image/*'],
       multiple: true,
@@ -210,6 +248,9 @@ export class PdfToolkitService {
 
     const allAssets = picked.assets;
     try {
+      if (options.signal?.aborted) {
+        return { status: 'cancelled' };
+      }
       const pdfAssets = allAssets.filter((a) => isPdfUri(a.name || a.uri, a.mimeType));
       const imageAssets = allAssets.filter((a) => !isPdfUri(a.name || a.uri, a.mimeType));
 
@@ -230,6 +271,8 @@ export class PdfToolkitService {
           {
             title: firstImageTitle,
             documentId: targetDocId,
+            folderId: options.folderId,
+            signal: options.signal,
             onProgress: options.onProgress,
           }
         );
@@ -243,10 +286,15 @@ export class PdfToolkitService {
       }
 
       for (const pdf of pdfAssets) {
+        if (options.signal?.aborted) {
+          return { status: 'cancelled' };
+        }
         const pdfTitle = pdf.name ? titleFromFileUri(pdf.name, options.defaultTitle) : undefined;
         const pdfOutcome = await this.importPdfFile(pdf.uri, {
           title: pdfTitle,
           documentId: targetDocId,
+          folderId: options.folderId,
+          signal: options.signal,
           onProgress: options.onProgress,
         });
         if (pdfOutcome.status !== 'saved') {
