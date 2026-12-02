@@ -792,4 +792,19 @@ All native functions live in the single local Expo module `modules/scanflow-ocr`
   - `onboardingState.ts` tracks fresh-install vs v2.1.0 `"Neu in 2.1.0"` state; `PermissionPrimerModal` explains local camera/photo usage when status is `'undetermined'` (gated on `!isLocked && isReady` and `Modal.onDismiss`).
   - `PdfToolkitService` threads `AbortSignal` through Phase 1 & Phase 2 (`saveScan`/`importPages`) with zero orphan temp files and `folderId` routing; `ImagePipelineService` wires `blankAndOrientation.ts` with 0 extra decodes for the 1-tap review banner in `app/document/[id].tsx`.
   - `SmartNamingService` / `organization.ts` supports bounded custom keyword rules (max 20 rules, `<= 2,048` B, `>= 2` char keywords).
-- **Verification Baseline (`swarm/integration @ 4796a5e`):** `tsc`, `lint`, `check:corners` (150 files), `check:network` (152 files), and `npm test` (`518 passed, 0 skipped across 54/54 suites`) all pass; on-device flows remain `UNVERIFIED (needs iPhone)`.
+- **Verification Baseline (`swarm/integration @ dd2440c`):** `tsc`, `lint`, `check:corners` (152 files), `check:network` (154 files), and `npm test` (`556 passed, 0 skipped across 58/58 suites`) all pass; on-device flows remain `UNVERIFIED (needs iPhone)`.
+
+---
+
+## 21. Round 4 Capabilities, Performance & Power UI (v2.1.0, `swarm/integration @ dd2440c`)
+
+- **Offline DACH Steuer-Paket & PDF Presets (`src/utils/receiptCsv.ts`, `src/imaging/pdf.ts`, `ExportService.ts`):**
+  - `buildReceiptSummaryCsv()` emits UTF-8 BOM + `;`-delimited Excel-DE CSV (`\r\n`) with trimmed-start formula-injection escaping (`=`, `+`, `-`, `@`, `\t`, `\r`) and strictly redaction-scrubbed OCR text from `ocrService.textForDocument()`. `generateBatchZip({ includeReceiptCsv })` reserves `Uebersicht.csv` before deduplicating PDF names.
+  - `pdf.ts` adds margin-clamped bottom-right corner page numbers (`1 / N` or `Seite 1 von N`) and `<= 40` char WinAnsi-sanitized watermark presets (`VERTRAULICH`, `KOPIE`, `ENTWURF`, `BEZAHLT`, or custom).
+- **Fast Base64 LUT, Batch Backup SQL & Skia/Storage Hygiene (`zip.ts`, `PageTextRepository.ts`, `StorageService.ts`, `ImagePipelineService.ts`):**
+  - `zip.ts` uses a 256-entry `Int16Array` decode LUT and chunked encode (`CHUNK_SIZE = 16383`) preserving `SEC-4` padding/non-ASCII rejection.
+  - `BackupService` uses `pageTextRepository.getAllMap()` and `documentRepository.getAllIds()` (eliminating N+1 queries); `copyOcrTextForClonedPages()` preserves non-default OCR languages across `duplicate`, `mergeDocuments`, `extractPagesToDocument`, and `duplicatePage`.
+  - `StorageService.clearCaches()` runs inside pre-`isReady` `Promise.all`; `dirSize()` batches `getInfoAsync` in chunks of 16; `pruneOrphanRenders()` enforces `isSafeStoredPath` + `minAgeMs`; `ImagePipelineService` disposes `SkImage` in `try/finally` and queues `releaseMemory()` on `AppState` `'background'`.
+- **Smart Library Views, Page Editor Power Actions & AA Tokens (`DocumentRepository.ts`, `PageEditorModal.tsx`, `tokens.ts`):**
+  - `DocumentFilterOptions` adds zero-schema `unfiledOnly`, `untaggedOnly`, `sinceTimestamp`; `duplicatePage()`, `batchUpdatePages()`, and `movePageToIndex()` power `PageEditorModal`.
+  - `tokens.ts` adds semantic `primaryText` (`#0066FF` / `#5EA1FF`) and Dark `dangerText` (`#FF5247`), verified in `__tests__/contrast.test.ts`.

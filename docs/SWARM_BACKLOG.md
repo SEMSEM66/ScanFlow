@@ -53,7 +53,20 @@ Statuses: `open`, `assigned`, `in review`, `merged`, `deferred`, `dropped`.
 
 ---
 
-## 4. Deferred / Dropped Proposals (with Technical Rationale)
+## 4. Round 4 Shipped Slices (`swarm/integration @ dd2440c`)
+
+| ID | Score | Pri | Item | Source Proposals | Owner | Status | Notes |
+| :--- | :---: | :---: | :--- | :--- | :--- | :--- | :--- |
+| **R4-REPO-BACKUP-PERF** | **11** | P0 | Cloned OCR Lang Preservation (`QA3-1`), Batch Backup SQL (`PERF3-2`), `duplicatePage` / `batchUpdatePages` & Smart Filter Queries (`PROD3-3/4`) | `QA3-1`, `PERF3-2`, `PROD3-3`, `PROD3-4` | `@r4-repo-backup-perf` | `merged` | Shipped in `71c4219` -> `3f75f29`. |
+| **R4-EXPORT-STEUER** | **11** | P1 | Fast Base64 LUT Codec (`PERF3-1`), Offline DACH `receiptCsv.ts` + Scrubbed Steuer-Paket ZIP (`PROD3-1`) & PDF Watermark Presets / Page Numbers (`PROD3-2`) | `PERF3-1`, `PROD3-1`, `PROD3-2` | `@r4-export-steuer` | `merged` | Shipped in `3cb918e` -> `3f75f29`. |
+| **R4-STARTUP-STORAGE** | **11** | P0 | Cold-Launch Onboarding vs URL/QuickAction Guard (`QA3-4`/`IOS3-1`), Import Rollback & `titleAuto` Tag Gate (`QA3-3`), `SkImage.dispose` (`PERF3-3`), Parallel `clearCaches` & `pruneOrphanRenders` (`PERF3-4`) | `QA3-4`, `IOS3-1`, `QA3-3`, `PERF3-3`, `PERF3-4` | `@r4-startup-storage` | `merged` | Shipped in `f26abcf` -> `3f75f29`. |
+| **R4-UI-A11Y-CONTRAST** | **10** | P1 | AA `primaryText` Token, `crop.tsx` `getImageSizeAsync` Fix & 44pt Bar (`QA3-2`/`IOS3-2`), `AnnotationCanvas` Rotor (`IOS3-3`) & Debounced `findBar` (`IOS3-4`) | `QA3-2`, `IOS3-2`, `IOS3-3`, `IOS3-4` | `@r4-ui-a11y-contrast` | `merged` | Shipped in `1abcedb` -> `3f75f29`. |
+| **R4-POWER-UI** | **10** | P1 | Library `"Steuer-Paket (PDFs + CSV)"` & Smart Views (`Ohne Ordner`, `Ohne Tags`, `Letzte 30 Tage`) + `PageEditorModal` Duplicate / Move-to / Batch Rotate & Filter | `PROD3-1`, `PROD3-3`, `PROD3-4` | `@r4-power-ui` | `merged` | Shipped in `f8601e2` -> `dd2440c`. |
+| **R3-REFLECT** | **-** | P1 | Round 3 Reflection Docs Sync & G10 Compliance | - | `@scribe` | `merged` | Shipped in `8615e44` -> `1577943`. |
+
+---
+
+## 5. Deferred / Dropped Proposals (with Technical Rationale)
 
 | Proposal | Title | Rationale |
 | :--- | :--- | :--- |
