@@ -939,7 +939,9 @@ export class DocumentRepository {
     const owner = await db.getFirstAsync<{ document_id: string }>('SELECT document_id FROM pages WHERE id = ?', [pageId]);
     if (!owner) return null;
 
-    return this.withDocLock(owner.document_id, async () => {
+    return this.trackPageWrite(
+      [pageId],
+      this.withDocLock(owner.document_id, async () => {
       const row = await db.getFirstAsync<PageRow>(`SELECT ${PAGE_COLUMNS} FROM pages WHERE id = ?`, [pageId]);
       if (!row) return null;
       const sourcePage = mapPage(row);
@@ -995,7 +997,8 @@ export class DocumentRepository {
         await this.copyOcrTextForPagePairs([{ from: sourcePage, to: newPage }]);
       }
       return newPage;
-    });
+    })
+    );
   }
 
   /**
@@ -1019,11 +1022,17 @@ export class DocumentRepository {
       uniqueIds,
       this.withDocLock(documentId, async () => {
         const db = await getDatabase();
-        const placeholders = uniqueIds.map(() => '?').join(', ');
-        const rows = await db.getAllAsync<{ id: string; corners: string | null; rotation: number }>(
-          `SELECT id, corners, rotation FROM pages WHERE document_id = ? AND id IN (${placeholders})`,
-          [documentId, ...uniqueIds]
-        );
+        const rows: { id: string; corners: string | null; rotation: number }[] = [];
+        const CHUNK = 500;
+        for (let i = 0; i < uniqueIds.length; i += CHUNK) {
+          const chunk = uniqueIds.slice(i, i + CHUNK);
+          const placeholders = chunk.map(() => '?').join(', ');
+          const chunkRows = await db.getAllAsync<{ id: string; corners: string | null; rotation: number }>(
+            `SELECT id, corners, rotation FROM pages WHERE document_id = ? AND id IN (${placeholders})`,
+            [documentId, ...chunk]
+          );
+          rows.push(...chunkRows);
+        }
         if (rows.length === 0) return;
 
         const now = Date.now();

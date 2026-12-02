@@ -9,6 +9,7 @@ import {
   Alert,
 } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
+import { parsePageNumberInput } from '../db/documentOperations';
 import { isUnlocked } from '../entitlements';
 import { capsule, concentric, hairline, radius, useTheme } from '../theme';
 import { Button, Card, Chip, Icon, Thumbnail } from './ui';
@@ -106,8 +107,8 @@ export const PageEditorModal: React.FC<PageEditorModalProps> = ({
         {
           text: t.common.ok,
           onPress: (raw?: string) => {
-            const parsed = Number.parseInt((raw ?? '').trim(), 10);
-            if (!Number.isInteger(parsed) || parsed < 1 || parsed > pages.length) {
+            const parsed = parsePageNumberInput(raw, pages.length);
+            if (parsed === null) {
               Alert.alert(t.common.hint, formatString(t.filters.moveToPageInvalid, { count: pages.length }));
               return;
             }

@@ -450,3 +450,44 @@ describe('PROD3-4: smart library filter options', () => {
     expect(composed.map((d) => d.id)).toEqual([dUnfiledUntagged.id]);
   });
 });
+
+describe('SEC4-2: batchUpdatePages chunking & duplicatePage write barrier', () => {
+  it('batchUpdatePages() chunks >999 page IDs without hitting SQLite variable limits', async () => {
+    const doc = await makeDoc('LargeDoc', 1);
+    const now = Date.now();
+    const extraPageIds: string[] = [];
+    for (let i = 2; i <= 1100; i++) {
+      const pid = `bulk_page_${i}`;
+      extraPageIds.push(pid);
+      db.raw.exec(
+        `INSERT INTO pages (id, document_id, page_number, original_uri, preview_uri, filter, rotation, created_at, updated_at)
+         VALUES ('${pid}', '${doc.id}', ${i}, '${BASE_DIR}${pid}.jpg', '${BASE_DIR}${pid}.jpg', 'original', 0, ${now}, ${now})`
+      );
+    }
+    const allPages = await pagesOf(doc.id);
+    expect(allPages).toHaveLength(1100);
+
+    await documentRepository.batchUpdatePages(
+      doc.id,
+      allPages.map((p) => p.id),
+      { filter: 'grayscale' }
+    );
+
+    const updated = await pagesOf(doc.id);
+    expect(updated).toHaveLength(1100);
+    expect(updated.every((p) => p.filter === 'grayscale')).toBe(true);
+  });
+
+  it('duplicatePage() registers a trackPageWrite barrier so waitForPageWrites() waits for commit', async () => {
+    const doc = await makeDoc('DupBarrier', 1);
+    const [page] = await pagesOf(doc.id);
+
+    const pending = documentRepository.duplicatePage(page.id);
+    await documentRepository.waitForPageWrites(page.id);
+    const pagesAfterBarrier = await pagesOf(doc.id);
+    expect(pagesAfterBarrier).toHaveLength(2);
+    const duplicated = await pending;
+    expect(duplicated).not.toBeNull();
+    expect(pagesAfterBarrier[1].id).toBe(duplicated!.id);
+  });
+});
