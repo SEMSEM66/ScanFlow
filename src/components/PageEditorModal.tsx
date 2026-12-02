@@ -11,9 +11,10 @@ import {
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { isUnlocked } from '../entitlements';
 import { capsule, concentric, hairline, radius, useTheme } from '../theme';
-import { Button, Card, Icon, Thumbnail } from './ui';
+import { Button, Card, Chip, Icon, Thumbnail } from './ui';
+import { useNativeMenu } from './useNativeMenu';
 import { useTranslation } from '../i18n';
-import { DocumentPage } from '../types';
+import { DocumentPage, FilterType } from '../types';
 
 const CARD_RADIUS = radius.lg;
 /** Card padding = thumbnail inset → the thumbnail corner is concentric with the card corner. */
@@ -28,6 +29,12 @@ interface PageEditorModalProps {
   onDeletePage: (pageIndex: number) => void;
   onRetakePage: (pageIndex: number) => void;
   onAddPage: () => void;
+  /** Duplicates a single page in-place (PROD3-3). */
+  onDuplicatePage?: (pageId: string) => void;
+  /** Rotates selected pages by +90° (PROD3-3). */
+  onBatchRotatePages?: (pageIds: string[]) => void;
+  /** Applies a filter to selected pages (PROD3-3). */
+  onBatchFilterPages?: (pageIds: string[], filter: FilterType) => void;
   /** Extracts selected page IDs into a new document (M1). */
   onExtractPages?: (pageIds: string[]) => void;
   /** Splits the document starting at 1-based `pageNumber` (>= 2) into a new document (M1). */
@@ -45,16 +52,23 @@ export const PageEditorModal: React.FC<PageEditorModalProps> = ({
   onDeletePage,
   onRetakePage,
   onAddPage,
+  onDuplicatePage,
+  onBatchRotatePages,
+  onBatchFilterPages,
   onExtractPages,
   onSplitAtPage,
   onDismiss,
 }) => {
-  const { colors, typography } = useTheme();
+  const { colors, typography, isDark } = useTheme();
   const { t, formatString } = useTranslation();
   const [selectMode, setSelectMode] = useState(false);
   const [selectedIds, setSelectedIds] = useState<Set<string>>(new Set());
+  const [actionPageIndex, setActionPageIndex] = useState<number | null>(null);
+  const [movePageIndex, setMovePageIndex] = useState<number | null>(null);
+  const [batchFilterOpen, setBatchFilterOpen] = useState(false);
 
   const canMergeSplit = isUnlocked('pdf_merge_split');
+  const canSelectPages = Boolean((canMergeSplit && onExtractPages) || onBatchRotatePages || onBatchFilterPages);
 
   const toggleSelectPage = (pageId: string) => {
     setSelectedIds((prev) => {
@@ -83,6 +97,90 @@ export const PageEditorModal: React.FC<PageEditorModalProps> = ({
       blackAndWhite: t.filters.blackAndWhite,
     })[f];
 
+  const openMoveToPagePrompt = (fromIndex: number) => {
+    Alert.prompt(
+      t.filters.moveToPosition,
+      formatString(t.filters.moveToPagePlaceholder, { count: pages.length }),
+      [
+        { text: t.common.cancel, style: 'cancel' },
+        {
+          text: t.common.ok,
+          onPress: (raw?: string) => {
+            const parsed = Number.parseInt((raw ?? '').trim(), 10);
+            if (!Number.isInteger(parsed) || parsed < 1 || parsed > pages.length) {
+              Alert.alert(t.common.hint, formatString(t.filters.moveToPageInvalid, { count: pages.length }));
+              return;
+            }
+            if (parsed - 1 !== fromIndex) {
+              onMovePage(fromIndex, parsed - 1);
+            }
+          },
+        },
+      ],
+      'plain-text',
+      String(fromIndex + 1),
+      'number-pad'
+    );
+  };
+
+  const actionPage = actionPageIndex !== null ? pages[actionPageIndex] ?? null : null;
+  useNativeMenu(
+    actionPage !== null,
+    actionPage && actionPageIndex !== null
+      ? {
+          title: `${t.common.page} ${actionPageIndex + 1}`,
+          cancel: t.common.cancel,
+          isDark,
+          onClose: () => setActionPageIndex(null),
+          actions: [
+            ...(onDuplicatePage
+              ? [{ label: t.filters.duplicatePage, run: () => onDuplicatePage(actionPage.id) }]
+              : []),
+            ...(pages.length > 1
+              ? [{ label: t.filters.moveToPosition, run: () => setMovePageIndex(actionPageIndex) }]
+              : []),
+          ],
+        }
+      : null
+  );
+
+  useNativeMenu(
+    movePageIndex !== null && pages.length > 1,
+    movePageIndex !== null && pages.length > 1
+      ? {
+          title: t.filters.moveToPosition,
+          cancel: t.common.cancel,
+          isDark,
+          onClose: () => setMovePageIndex(null),
+          actions: [
+            ...(movePageIndex > 0
+              ? [{ label: t.filters.moveToStart, run: () => onMovePage(movePageIndex, 0) }]
+              : []),
+            ...(movePageIndex < pages.length - 1
+              ? [{ label: formatString(t.filters.moveToEnd, { count: pages.length }), run: () => onMovePage(movePageIndex, pages.length - 1) }]
+              : []),
+            ...(pages.length > 2
+              ? [{ label: t.filters.moveToSpecificPage, run: () => openMoveToPagePrompt(movePageIndex) }]
+              : []),
+          ],
+        }
+      : null
+  );
+
+  useNativeMenu(
+    batchFilterOpen && selectedIds.size > 0 && Boolean(onBatchFilterPages),
+    {
+      title: formatString(t.filters.batchFilterTitle, { count: selectedIds.size }),
+      cancel: t.common.cancel,
+      isDark,
+      onClose: () => setBatchFilterOpen(false),
+      actions: (['original', 'auto', 'magicColor', 'grayscale', 'blackAndWhite'] as FilterType[]).map((f) => ({
+        label: filterLabel(f),
+        run: () => onBatchFilterPages?.(Array.from(selectedIds), f),
+      })),
+    }
+  );
+
   return (
     <Modal
       key={modalKey}
@@ -96,7 +194,7 @@ export const PageEditorModal: React.FC<PageEditorModalProps> = ({
       <SafeAreaView style={[styles.container, { backgroundColor: colors.background }]}>
         {/* Top Header */}
         <View style={[styles.header, { borderBottomColor: colors.borderLight }]}>
-          {canMergeSplit && onExtractPages ? (
+          {canSelectPages ? (
             <TouchableOpacity
               onPress={toggleSelectMode}
               style={[styles.headerButton, { alignItems: 'flex-start' }]}
@@ -211,6 +309,18 @@ export const PageEditorModal: React.FC<PageEditorModalProps> = ({
                           </TouchableOpacity>
                         )}
 
+                        {/* More actions: Duplicate & Move to Position */}
+                        {(onDuplicatePage || pages.length > 1) && (
+                          <TouchableOpacity
+                            onPress={() => setActionPageIndex(index)}
+                            accessibilityRole="button"
+                            accessibilityLabel={t.filters.pageActions}
+                            style={[styles.iconBtn, { backgroundColor: colors.surfaceSubdued }]}
+                          >
+                            <Icon name="ellipsis.circle" size={18} color={colors.primary} />
+                          </TouchableOpacity>
+                        )}
+
                         {/* Delete */}
                         <TouchableOpacity
                           onPress={() => {
@@ -233,14 +343,38 @@ export const PageEditorModal: React.FC<PageEditorModalProps> = ({
           })}
         </ScrollView>
         <View style={styles.footer}>
-          {selectMode && onExtractPages ? (
-            <Button
-              variant="filled"
-              title={t.filters.extractPages}
-              icon="doc.badge.plus"
-              disabled={selectedIds.size === 0}
-              onPress={() => onExtractPages(Array.from(selectedIds))}
-            />
+          {selectMode ? (
+            <View style={styles.batchFooter}>
+              {(onBatchRotatePages || onBatchFilterPages) && (
+                <View style={styles.batchChipRow}>
+                  {onBatchRotatePages && (
+                    <Chip
+                      icon="rotate.right"
+                      label={t.filters.batchRotate90}
+                      disabled={selectedIds.size === 0}
+                      onPress={() => onBatchRotatePages(Array.from(selectedIds))}
+                    />
+                  )}
+                  {onBatchFilterPages && (
+                    <Chip
+                      icon="camera.filters"
+                      label={t.filters.batchFilter}
+                      disabled={selectedIds.size === 0}
+                      onPress={() => setBatchFilterOpen(true)}
+                    />
+                  )}
+                </View>
+              )}
+              {canMergeSplit && onExtractPages ? (
+                <Button
+                  variant="filled"
+                  title={t.filters.extractPages}
+                  icon="doc.badge.plus"
+                  disabled={selectedIds.size === 0}
+                  onPress={() => onExtractPages(Array.from(selectedIds))}
+                />
+              ) : null}
+            </View>
           ) : (
             <Button variant="tinted" title={t.filters.addPage} icon="plus" onPress={onAddPage} />
           )}
@@ -270,6 +404,14 @@ const styles = StyleSheet.create({
   },
   headerTitle: { flex: 1, textAlign: 'center' },
   footer: { paddingHorizontal: 16, paddingVertical: 8 },
+  batchFooter: { gap: 10 },
+  batchChipRow: {
+    flexDirection: 'row',
+    flexWrap: 'wrap',
+    gap: 8,
+    minHeight: 44,
+    alignItems: 'center',
+  },
   scrollContent: {
     padding: 16,
     gap: 12,

@@ -46,6 +46,33 @@ export function planPageExtraction(
   return orderedPageIds.filter((id) => selected.has(id));
 }
 
+/**
+ * Moves a page from `fromIndex` to `toIndex` (0-based) within `orderedPageIds`.
+ * Returns `null` if either index is out of range, non-integer, or `fromIndex === toIndex`.
+ */
+export function movePageToIndex(
+  orderedPageIds: readonly string[],
+  fromIndex: number,
+  toIndex: number
+): string[] | null {
+  const len = orderedPageIds.length;
+  if (
+    !Number.isInteger(fromIndex) ||
+    !Number.isInteger(toIndex) ||
+    fromIndex < 0 ||
+    fromIndex >= len ||
+    toIndex < 0 ||
+    toIndex >= len ||
+    fromIndex === toIndex
+  ) {
+    return null;
+  }
+  const next = [...orderedPageIds];
+  const [moved] = next.splice(fromIndex, 1);
+  next.splice(toIndex, 0, moved);
+  return next;
+}
+
 /** File name without characters that iOS / receiving apps dislike. */
 export function sanitizeFileName(title: string): string {
   const clean = title

@@ -13,8 +13,10 @@ import {
 import { SafeAreaView, useSafeAreaInsets } from 'react-native-safe-area-context';
 import { Icon } from '../../../src/components/ui/Icon';
 import { Stack, useRouter, useFocusEffect } from 'expo-router';
-import { capsule, corner, hairline, radius, useTheme } from '../../../src/theme';
+import { useTheme, capsule, corner, hairline, radius } from '../../../src/theme';
 import { useTranslation } from '../../../src/i18n';
+import { isUnlocked } from '../../../src/entitlements';
+import { useNativeMenu } from '../../../src/components/useNativeMenu';
 import { getLibraryEmptyState } from '../../../src/utils/libraryEmptyState';
 import { useSafeAnnouncement } from '../../../src/utils/accessibility';
 import { safeError, safeWarn } from '../../../src/utils/safeLog';
@@ -41,9 +43,11 @@ import {
   Chip,
 } from '../../../src/components';
 
+const THIRTY_DAYS_MS = 30 * 24 * 60 * 60 * 1000;
+
 export default function LibraryScreen() {
-  const { colors, typography, spacing } = useTheme();
-  const { t, formatString } = useTranslation();
+  const { colors, typography, spacing, isDark } = useTheme();
+  const { t, formatString, language } = useTranslation();
   const router = useRouter();
   const scanner = useScanner();
   const announce = useSafeAnnouncement();
@@ -102,6 +106,10 @@ export default function LibraryScreen() {
   const [trashOpen, setTrashOpen] = useState(false);
   const [trashCount, setTrashCount] = useState(0);
   const [favoritesOnly, setFavoritesOnly] = useState(false);
+  const [unfiledOnly, setUnfiledOnly] = useState(false);
+  const [untaggedOnly, setUntaggedOnly] = useState(false);
+  const [last30DaysOnly, setLast30DaysOnly] = useState(false);
+  const [batchExportMenuOpen, setBatchExportMenuOpen] = useState(false);
   const [allTags, setAllTags] = useState<string[]>([]);
   const [selectedTag, setSelectedTag] = useState<string | null>(null);
   const [promptState, setPromptState] = useState<{
@@ -125,7 +133,15 @@ export default function LibraryScreen() {
     const seq = ++loadSeq.current;
     try {
       const query = searchQuery.trim();
-      const hasActiveFilter = selectedFolderId !== null || query.length > 0 || selectedTag !== null || favoritesOnly;
+      const sinceTimestamp = last30DaysOnly ? Date.now() - THIRTY_DAYS_MS : undefined;
+      const hasActiveFilter =
+        selectedFolderId !== null ||
+        query.length > 0 ||
+        selectedTag !== null ||
+        favoritesOnly ||
+        unfiledOnly ||
+        untaggedOnly ||
+        last30DaysOnly;
       const [fetchedFolders, fetchedDocs, fetchedTrashCount, fetchedTags, unfilteredDocs] = await Promise.all([
         folderRepository.getAll(),
         documentRepository.getAll({
@@ -133,6 +149,9 @@ export default function LibraryScreen() {
           searchQuery: query.length > 0 ? query : undefined,
           tag: selectedTag,
           favoritesOnly: favoritesOnly ? true : undefined,
+          unfiledOnly: unfiledOnly ? true : undefined,
+          untaggedOnly: untaggedOnly ? true : undefined,
+          sinceTimestamp,
           sortBy,
         }),
         documentRepository.getTrashCount(),
@@ -171,7 +190,7 @@ export default function LibraryScreen() {
         setRefreshing(false);
       }
     }
-  }, [selectedFolderId, searchQuery, sortBy, selectedTag, favoritesOnly]);
+  }, [selectedFolderId, searchQuery, sortBy, selectedTag, favoritesOnly, unfiledOnly, untaggedOnly, last30DaysOnly]);
 
   // Reload on focus: new scans, renamed documents and re-rendered thumbnails;
   // pages without text are recognized in the background
@@ -208,6 +227,7 @@ export default function LibraryScreen() {
         try {
           const newFolder = await folderRepository.create(name);
           await loadData();
+          setUnfiledOnly(false);
           setSelectedFolderId(newFolder.id);
         } catch {
           Alert.alert(t.common.error, t.library.createFolderFailed);
@@ -401,37 +421,57 @@ export default function LibraryScreen() {
     );
   };
 
-  const handleBatchExport = async () => {
+  const runBatchExport = async (includeReceiptCsv: boolean) => {
     if (orderedSelectedIds.length === 0 || toolkitBusyText !== null) return;
-    if (orderedSelectedIds.length === 1) {
-      const singleId = orderedSelectedIds[0];
-      exitSelectMode();
-      router.push({ pathname: '/sheets/export', params: { documentId: singleId } });
-      return;
-    }
     const ids = [...orderedSelectedIds];
     setToolkitBusyText(formatString(t.library.batchExporting, { current: 1, total: ids.length }));
     const resumeOcr = ocrService.hold();
     try {
-      const loadedItems: { title: string; pages: import('../../../src/types').DocumentPage[] }[] = [];
+      const loadedItems: {
+        id: string;
+        title: string;
+        pages: import('../../../src/types').DocumentPage[];
+        folderId: string | null;
+        tags: string[];
+        createdAt: number;
+      }[] = [];
       for (const id of ids) {
         const docWithPages = await documentRepository.getById(id);
         if (docWithPages && docWithPages.pages.length > 0) {
-          loadedItems.push({ title: docWithPages.document.title, pages: docWithPages.pages });
+          loadedItems.push({
+            id: docWithPages.document.id,
+            title: docWithPages.document.title,
+            pages: docWithPages.pages,
+            folderId: docWithPages.document.folderId,
+            tags: docWithPages.document.tags ?? [],
+            createdAt: docWithPages.document.createdAt,
+          });
         }
       }
       if (loadedItems.length === 0) {
         Alert.alert(t.common.error, t.library.batchExportFailed);
         return;
       }
-      const zipUri = await exportService.generateBatchZip(loadedItems, {
-        dpi: 200,
-        quality: 'medium',
-        textForPage: ocrService.available ? (p) => ocrService.linesForExport(p) : undefined,
-        onProgress: (current: number, total: number) => {
-          setToolkitBusyText(formatString(t.library.batchExporting, { current, total }));
+      const locale: 'de' | 'en' = language === 'de' ? 'de' : 'en';
+      const folderNames = new Map(folders.map((f) => [f.id, f.name]));
+      const archiveTitle = includeReceiptCsv
+        ? (locale === 'de' ? 'Steuer-Paket' : 'Tax-Bundle')
+        : 'ScanFlow-Export';
+      const zipUri = await exportService.generateBatchZip(
+        loadedItems,
+        {
+          dpi: 200,
+          quality: 'medium',
+          textForPage: ocrService.available ? (p) => ocrService.linesForExport(p) : undefined,
+          onProgress: (current: number, total: number) => {
+            setToolkitBusyText(formatString(t.library.batchExporting, { current, total }));
+          },
         },
-      });
+        archiveTitle,
+        includeReceiptCsv
+          ? { includeReceiptCsv: true, locale, folderNames }
+          : undefined
+      );
       await exportService.shareDocument(zipUri, 'zip', t.export.shareTitle);
       announce(t.accessibility.exportReady);
       exitSelectMode();
@@ -441,6 +481,35 @@ export default function LibraryScreen() {
       resumeOcr();
       setToolkitBusyText(null);
     }
+  };
+
+  useNativeMenu(
+    batchExportMenuOpen,
+    {
+      title: t.library.batchExportTitle,
+      cancel: t.common.cancel,
+      isDark,
+      onClose: () => setBatchExportMenuOpen(false),
+      actions: [
+        { label: t.library.batchExportZip, run: () => void runBatchExport(false) },
+        { label: t.library.taxBundleExport, run: () => void runBatchExport(true) },
+      ],
+    }
+  );
+
+  const handleBatchExport = () => {
+    if (orderedSelectedIds.length === 0 || toolkitBusyText !== null) return;
+    if (orderedSelectedIds.length === 1) {
+      const singleId = orderedSelectedIds[0];
+      exitSelectMode();
+      router.push({ pathname: '/sheets/export', params: { documentId: singleId } });
+      return;
+    }
+    if (!isUnlocked('batch_export')) {
+      Alert.alert(t.common.hint, t.library.batchExportFailed);
+      return;
+    }
+    setBatchExportMenuOpen(true);
   };
 
   const handleBatchToggleFavorite = async () => {
@@ -483,16 +552,19 @@ export default function LibraryScreen() {
   };
 
   const selectedFolder = folders.find((f) => f.id === selectedFolderId) ?? null;
-  const isFiltered = isSearching || selectedFolderId !== null || favoritesOnly || selectedTag !== null;
+  const hasSmartFilter = unfiledOnly || untaggedOnly || last30DaysOnly;
+  const isFiltered = isSearching || selectedFolderId !== null || favoritesOnly || selectedTag !== null || hasSmartFilter;
   const filterType = favoritesOnly
     ? 'favorites'
     : selectedFolderId !== null
       ? 'folder'
       : isSearching
         ? 'search'
-        : selectedTag !== null
-          ? 'tag'
-          : 'none';
+        : hasSmartFilter
+          ? 'smart'
+          : selectedTag !== null
+            ? 'tag'
+            : 'none';
 
   const emptyVm = getLibraryEmptyState({
     totalDocumentCount: totalCount,
@@ -590,10 +662,13 @@ export default function LibraryScreen() {
             <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={styles.pillsContainer}>
               <Chip
                 label={t.common.all}
-                selected={selectedFolderId === null && !favoritesOnly}
+                selected={selectedFolderId === null && !favoritesOnly && !unfiledOnly && !untaggedOnly && !last30DaysOnly}
                 onPress={() => {
                   setSelectedFolderId(null);
                   setFavoritesOnly(false);
+                  setUnfiledOnly(false);
+                  setUntaggedOnly(false);
+                  setLast30DaysOnly(false);
                 }}
               />
               <Chip
@@ -604,6 +679,36 @@ export default function LibraryScreen() {
                 selectedTint={colors.onPrimary}
                 selected={favoritesOnly}
                 onPress={() => setFavoritesOnly((v) => !v)}
+              />
+              <Chip
+                icon="tray"
+                label={t.library.smartUnfiled}
+                selected={unfiledOnly}
+                onPress={() => {
+                  setUnfiledOnly((v) => {
+                    const next = !v;
+                    if (next) setSelectedFolderId(null);
+                    return next;
+                  });
+                }}
+              />
+              <Chip
+                icon="tag.slash"
+                label={t.library.smartUntagged}
+                selected={untaggedOnly}
+                onPress={() => {
+                  setUntaggedOnly((v) => {
+                    const next = !v;
+                    if (next) setSelectedTag(null);
+                    return next;
+                  });
+                }}
+              />
+              <Chip
+                icon="clock"
+                label={t.library.smartLast30Days}
+                selected={last30DaysOnly}
+                onPress={() => setLast30DaysOnly((v) => !v)}
               />
               {folders.map((folder) => {
                 const isSelected = selectedFolderId === folder.id;
@@ -616,6 +721,7 @@ export default function LibraryScreen() {
                       if (isSelected) {
                         setActiveFolderForOptions(folder);
                       } else {
+                        setUnfiledOnly(false);
                         setSelectedFolderId(folder.id);
                       }
                     }}
@@ -637,13 +743,23 @@ export default function LibraryScreen() {
 
             {allTags.length > 0 ? (
               <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={[styles.pillsContainer, { paddingTop: 0 }]}>
-                <Chip label={t.tags.allTags} selected={selectedTag === null} onPress={() => setSelectedTag(null)} />
+                <Chip
+                  label={t.tags.allTags}
+                  selected={selectedTag === null && !untaggedOnly}
+                  onPress={() => {
+                    setSelectedTag(null);
+                    setUntaggedOnly(false);
+                  }}
+                />
                 {allTags.map((tag) => (
                   <Chip
                     key={tag}
                     label={`#${tag}`}
                     selected={selectedTag === tag}
-                    onPress={() => setSelectedTag(selectedTag === tag ? null : tag)}
+                    onPress={() => {
+                      setUntaggedOnly(false);
+                      setSelectedTag(selectedTag === tag ? null : tag);
+                    }}
                   />
                 ))}
               </ScrollView>
@@ -687,7 +803,9 @@ export default function LibraryScreen() {
                 ? t.library.noFavorites
                 : filterType === 'folder' && selectedFolder
                   ? formatString(t.library.emptyFolderTitle, { folder: selectedFolder.name })
-                  : t.common.noItems}
+                  : filterType === 'smart'
+                    ? t.library.noFilterMatches
+                    : t.common.noItems}
             </Text>
             <Text style={[styles.emptySubtitle, typography.body, { color: colors.textSecondary, marginTop: spacing.xs, marginHorizontal: spacing.xl }]}>
               {isSearching ? t.library.noResultsHint : t.library.resetFilterSubtitle}
@@ -701,6 +819,9 @@ export default function LibraryScreen() {
                 setSelectedFolderId(null);
                 setFavoritesOnly(false);
                 setSelectedTag(null);
+                setUnfiledOnly(false);
+                setUntaggedOnly(false);
+                setLast30DaysOnly(false);
                 setSearchQuery('');
               }}
               style={{ marginTop: spacing.lg }}

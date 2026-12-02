@@ -55,6 +55,21 @@ describe('Library Empty State Logic (pure)', () => {
     expect(result.subtitleKey).toBe('noResultsHint');
   });
 
+  it('returns emptyFilter with noFilterMatches when a smart filter (unfiled/untagged/last 30 days) has 0 matches', () => {
+    const result = getLibraryEmptyState({
+      totalDocumentCount: 15,
+      filteredDocumentCount: 0,
+      isFiltered: true,
+      filterType: 'smart',
+    });
+
+    expect(result.kind).toBe('emptyFilter');
+    expect(result.titleKey).toBe('noFilterMatches');
+    expect(result.subtitleKey).toBe('resetFilterSubtitle');
+    expect(result.action).toBe('resetFilter');
+    expect(result.actionTitleKey).toBe('resetFilter');
+  });
+
   it('returns error kind with retry action when database query fails', () => {
     const result = getLibraryEmptyState({
       totalDocumentCount: 0,

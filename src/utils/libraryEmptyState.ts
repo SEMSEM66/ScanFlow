@@ -2,7 +2,7 @@ export interface LibraryEmptyStateInput {
   totalDocumentCount: number;
   filteredDocumentCount: number;
   isFiltered: boolean;
-  filterType?: 'favorites' | 'folder' | 'tag' | 'search' | 'none';
+  filterType?: 'favorites' | 'folder' | 'tag' | 'search' | 'smart' | 'none';
   folderName?: string | null;
   error?: Error | string | null;
 }
@@ -47,6 +47,8 @@ export function getLibraryEmptyState({
       titleKey = 'noFavorites';
     } else if (filterType === 'folder') {
       titleKey = 'emptyFolderTitle';
+    } else if (filterType === 'smart') {
+      titleKey = 'noFilterMatches';
     }
 
     return {
