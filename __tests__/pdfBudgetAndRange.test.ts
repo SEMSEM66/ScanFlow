@@ -27,13 +27,25 @@ jest.mock('expo-file-system/legacy', () => ({
   EncodingType: { Base64: 'base64', UTF8: 'utf8' },
 }));
 
+jest.mock('expo-print', () => ({ printToFileAsync: jest.fn() }));
+jest.mock('expo-sharing', () => ({ isAvailableAsync: jest.fn(async () => true), shareAsync: jest.fn(async () => {}) }));
+jest.mock('../modules/scanflow-ocr', () => ({ ScanFlowOcr: null }));
+jest.mock('../src/services/OcrService', () => ({
+  ocrService: { textForDocument: jest.fn(async () => new Map()) },
+}));
+jest.mock('../src/services/StorageService', () => ({
+  storageService: { exportDir: 'file:///data/user/0/com.scanflow/cache/scanflow-export/' },
+}));
+
+import * as FileSystem from 'expo-file-system/legacy';
 import { PDFDocument } from 'pdf-lib';
 import { A4_PT, pagePixelSize } from '../src/imaging/pageFormat';
 import { DEFAULT_ADJUSTMENTS } from '../src/imaging/types';
 import { PageRenderer } from '../src/imaging/renderer';
 import { buildPdf, parsePageRange, planMailBudget } from '../src/imaging/pdf';
 import { sanitizeWinAnsi } from '../src/ocr/pdfTextLayer';
-import { ImagePipelineService } from '../src/services/ImagePipelineService';
+import { exportService } from '../src/services/ExportService';
+import { imagePipeline, ImagePipelineService } from '../src/services/ImagePipelineService';
 import type { DocumentPage } from '../src/types';
 import { loadHeadlessSkia } from './helpers/skia';
 
@@ -208,5 +220,100 @@ describe('Mail-size budget rendering & proxy integrity (__tests__/pdfBudgetAndRa
 
     const rangeAll = parsePageRange('1-999999', pages.length);
     expect(rangeAll).toEqual([0, 1, 2, 3, 4]);
+  });
+
+  it('credits back 25 KB OCR reserve when textForPage returns null, converges in <= 3 encodes on 2 MB budget, and stays <= targetBytes with mixed OCR (IMG4-1)', async () => {
+    const { Skia } = await loadHeadlessSkia();
+    const pipeline = new ImagePipelineService(Skia);
+
+    jest.spyOn(pipeline as any, 'decodeFile').mockImplementation(async () => {
+      return (pipeline as any).r.decode(testImageB64);
+    });
+    const encodeSpy = jest.spyOn((pipeline as any).r, 'encodeJpeg');
+
+    const budgetsSeen: number[] = [];
+    const pipelineSpy = jest
+      .spyOn(imagePipeline, 'renderForExportBudget')
+      .mockImplementation(async (page, targetBytes, dpi, quality) => {
+        budgetsSeen.push(targetBytes);
+        return pipeline.renderForExportBudget(page, targetBytes, dpi, quality);
+      });
+
+    const writeMock = FileSystem.writeAsStringAsync as jest.MockedFunction<typeof FileSystem.writeAsStringAsync>;
+    writeMock.mockClear();
+
+    const makePage = (n: number): DocumentPage => ({
+      id: `p${n}`,
+      documentId: 'doc-img4-1',
+      pageNumber: n,
+      originalUri: `file:///fake/orig_${n}.jpg`,
+      proxyUri: `file:///fake/proxy_${n}.jpg`,
+      previewUri: `file:///fake/prev_${n}.jpg`,
+      renderKey: `rk${n}`,
+      legacyOriginalUri: null,
+      filter: 'auto',
+      rotation: 0,
+      corners: null,
+      adjustments: { ...DEFAULT_ADJUSTMENTS },
+      pageFormat: 'a4',
+      annotations: undefined,
+      createdAt: 0,
+      updatedAt: 0,
+    });
+
+    const denseLines = Array.from({ length: 12 }, (_, idx) => ({
+      text: `Rechnungszeile ${idx + 1} – Musterfirma GmbH 123,45 EUR`,
+      confidence: 0.99,
+      box: { x: 0.08, y: 0.08 + idx * 0.05, w: 0.8, h: 0.03 },
+      words: [
+        { text: `Rechnungszeile`, box: { x: 0.08, y: 0.08 + idx * 0.05, w: 0.25, h: 0.03 } },
+        { text: `${idx + 1}`, box: { x: 0.35, y: 0.08 + idx * 0.05, w: 0.05, h: 0.03 } },
+        { text: `123,45`, box: { x: 0.65, y: 0.08 + idx * 0.05, w: 0.12, h: 0.03 } },
+      ],
+    }));
+
+    try {
+      // (a) Compare page 1 budget when textForPage returns null vs dense OCR on a 2-page 400 KB export
+      const pages2 = [makePage(1), makePage(2)];
+      const tightTarget = 400 * 1024;
+
+      await exportService.generatePdf('Mixed', pages2, {
+        dpi: 200,
+        quality: 'medium',
+        maxBytes: tightTarget,
+        textForPage: async (_p, idx) => (idx === 0 ? null : denseLines),
+      });
+
+      const mixedBudgets = [...budgetsSeen];
+      const mixedB64 = writeMock.mock.calls[0][1] as string;
+      const mixedPdfBytes = Buffer.from(mixedB64, 'base64');
+      // (c) Final size stays <= targetBytes when page 1 has null text and page 2 has dense OCR
+      expect(mixedPdfBytes.byteLength).toBeLessThanOrEqual(tightTarget);
+
+      budgetsSeen.length = 0;
+      await exportService.generatePdf('AllOcr', pages2, {
+        dpi: 200,
+        quality: 'medium',
+        maxBytes: tightTarget,
+        textForPage: async () => denseLines,
+      });
+
+      // Page 1 (idx 0) got higher budget when its text was null (+12.5 KB across 2 remaining pages)
+      expect(mixedBudgets[0]).toBeGreaterThan(budgetsSeen[0]);
+
+      // (b) On a 2 MB multi-page budget, encodeJpeg is called <= 3 times per page
+      encodeSpy.mockClear();
+      const pages6 = Array.from({ length: 6 }, (_, i) => makePage(i + 1));
+      await exportService.generatePdf('Mail2MB', pages6, {
+        dpi: 200,
+        quality: 'high',
+        mailPreset: '2mb',
+        textForPage: async () => null,
+      });
+      expect(encodeSpy.mock.calls.length).toBeLessThanOrEqual(pages6.length * 3);
+    } finally {
+      pipelineSpy.mockRestore();
+      encodeSpy.mockRestore();
+    }
   });
 });

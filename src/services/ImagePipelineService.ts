@@ -393,14 +393,38 @@ export class ImagePipelineService {
         let base64 = this.r.encodeJpeg(curImg, quality);
         let byteLen = Math.round((base64.length * 3) / 4);
 
-        // Step down quality first if needed
-        while (byteLen > targetBytes && quality > 38) {
-          quality = Math.max(38, Math.round(quality * 0.8));
+        // Fast BPP convergence: jump directly to estimated scale after first over-budget encode
+        if (byteLen > targetBytes && currentDpi > 72) {
+          const bpp = byteLen / Math.max(1, curW * curH);
+          const targetScale = Math.max(
+            0.35,
+            Math.min(0.85, Math.sqrt((targetBytes * 0.92) / Math.max(1, bpp * curW * curH)))
+          );
+          const nextDpi = Math.max(72, Math.round(currentDpi * targetScale));
+          if (nextDpi < currentDpi) {
+            currentDpi = nextDpi;
+            const maxLong = Math.max(
+              72,
+              Math.round(Math.max(res.page.widthPt, res.page.heightPt) * (currentDpi / 72))
+            );
+            const scaled = this.r.downscale(curImg, maxLong);
+            if (curImg !== resImg) curImg.dispose?.();
+            curImg = scaled;
+            curW = curImg.width();
+            curH = curImg.height();
+            base64 = this.r.encodeJpeg(curImg, quality);
+            byteLen = Math.round((base64.length * 3) / 4);
+          }
+        }
+
+        // If still exceeding targetBytes, adjust quality (and downscale once more if needed)
+        if (byteLen > targetBytes && quality > 38) {
+          const ratio = Math.sqrt((targetBytes * 0.88) / Math.max(1, byteLen));
+          quality = Math.max(38, Math.min(quality - 1, Math.round(quality * ratio)));
           base64 = this.r.encodeJpeg(curImg, quality);
           byteLen = Math.round((base64.length * 3) / 4);
         }
 
-        // If still exceeding targetBytes and currentDpi > 72, GPU-downscale image without re-decoding original
         while (byteLen > targetBytes && currentDpi > 72) {
           const nextDpi = Math.max(72, Math.round(currentDpi * 0.75));
           if (nextDpi >= currentDpi) break;
@@ -414,16 +438,14 @@ export class ImagePipelineService {
           curImg = scaled;
           curW = curImg.width();
           curH = curImg.height();
-
-          quality = Math.max(38, Math.min(75, Math.round(initialQuality)));
           base64 = this.r.encodeJpeg(curImg, quality);
           byteLen = Math.round((base64.length * 3) / 4);
+        }
 
-          while (byteLen > targetBytes && quality > 38) {
-            quality = Math.max(38, Math.round(quality * 0.8));
-            base64 = this.r.encodeJpeg(curImg, quality);
-            byteLen = Math.round((base64.length * 3) / 4);
-          }
+        while (byteLen > targetBytes && quality > 38) {
+          quality = Math.max(38, Math.round(quality * 0.7));
+          base64 = this.r.encodeJpeg(curImg, quality);
+          byteLen = Math.round((base64.length * 3) / 4);
         }
 
         return {
