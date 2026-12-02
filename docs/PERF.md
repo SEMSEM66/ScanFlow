@@ -135,3 +135,13 @@ Measured on Node v24 `DatabaseSync` with real schema, indexes, realistic German 
   - Replaced per-page `pageTextRepository.get()` and per-document `documentRepository.exists()` loops with single `getAllMap()` and `getAllIds()` batch queries (`verified by tests` in `__tests__/backupService.test.ts`).
 - **Startup, Storage & Skia VRAM Hygiene (`r4-startup-storage`, `StorageService.ts`, `ImagePipelineService.ts`, `app/_layout.tsx`):**
   - Moved `storageService.clearCaches()` into the pre-`isReady` `Promise.all` (zero incoming-URL race), batched `StorageService.dirSize()` in chunks of 16, added `pathGuard` + age-guarded `pruneOrphanRenders()`, wrapped all 5 `ImagePipelineService` Skia encodes in `try/finally` `SkImage.dispose()`, and queued `releaseMemory()` on `AppState` `'background'` (`verified by tests` in `__tests__/imagePipeline.test.ts`, `__tests__/storageService.test.ts`; real-device VRAM & cold-launch timing `UNVERIFIED (needs iPhone)`).
+
+---
+
+## 9. Round 5 Mail-Budget Convergence & Zero-Base64 Batch ZIP (`swarm/integration @ d66e754`)
+
+- **Mail-Budget OCR Reserve Credit & BPP Jump (`r5-export-steuer-sec`, `ExportService.ts`, `ImagePipelineService.ts`):**
+  - `ExportService.renderPdfBase64()` credits back unused `25 KB` OCR reserve per page when no text layer is produced.
+  - `ImagePipelineService.renderForExportBudget()` uses a bytes-per-pixel (`bpp`) target-scale jump (`>= 0.35` / `72 dpi` floor) converging in `<= 3` JPEG encodes per page instead of 4–16 nested loop iterations (`verified by tests` in `__tests__/pdfBudgetAndRange.test.ts`; on-device export timing `UNVERIFIED (needs iPhone)`).
+- **Zero-Base64 Batch ZIP (`r5-export-steuer-sec`, `ExportService.ts`):**
+  - `generateBatchZip()` writes `doc.save()` bytes directly into the ZIP archive (eliminating `saveAsBase64 -> base64ToUint8` double-copy allocations, `verified by tests` in `__tests__/exportCleanup.test.ts`).

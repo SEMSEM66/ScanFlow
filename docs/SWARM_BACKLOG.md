@@ -66,7 +66,19 @@ Statuses: `open`, `assigned`, `in review`, `merged`, `deferred`, `dropped`.
 
 ---
 
-## 5. Deferred / Dropped Proposals (with Technical Rationale)
+## 5. Round 5 Shipped Slices (`swarm/integration @ d66e754`)
+
+| ID | Score | Pri | Item | Source Proposals | Owner | Status | Notes |
+| :--- | :---: | :---: | :--- | :--- | :--- | :--- | :--- |
+| **R5-EXPORT-STEUER-SEC** | **11** | P0 | Unused 25 KB OCR Credit & BPP Jump (`IMG4-1`), Zero-Base64 Batch ZIP (`IMG4-4`), Error Cleanup & CSV Hardening (`SEC4-1`), `base64ToUint8` Cap (`SEC4-3`) | `IMG4-1`, `IMG4-4`, `SEC4-1`, `SEC4-3` | `@r5-export-steuer-sec` | `merged` | Shipped in `2242859` -> `196a4d6`. |
+| **R5-IMAGING-BW-INVOICE** | **11** | P1 | DACH Gross/Split-Line/Digit-Guard `invoiceExtractor` (`IMG4-2`) & Adaptive Otsu `blackAndWhite` (`RENDER_VERSION = 4`, `IMG4-3`) | `IMG4-2`, `IMG4-3` | `@r5-imaging-bw-invoice` | `merged` | Shipped in `8237ea2` -> `d66e754`. |
+| **R5-REPO-STORAGE-INPUT** | **10** | P0 | `pruneOrphanRenders` Epoch/Clock-Skew Guard, 500-ID `batchUpdatePages` & `duplicatePage` `trackPageWrite` (`SEC4-2`), Strict `parsePageNumberInput` (`SEC4-3`) | `SEC4-2`, `SEC4-3` | `@r5-repo-storage-input` | `merged` | Shipped in `23cfb8c` -> `ef137b0`. |
+| **R5-STORE-SYNC** | **10** | P1 | G10 Sync `docs/store/{review-notes,app-store-metadata}.md` with `2.1.0` & `__DEV__`-Only Mock Pro | `SEC4-4` | `@scribe` | `merged` | Shipped in `ea24a61` -> `168d23e`. |
+| **R4-REFLECT** | **-** | P1 | Round 4 Reflection Docs Sync & G10 Compliance | - | `@scribe` | `merged` | Shipped in `e6c2adc` -> `f2e4884`. |
+
+---
+
+## 6. Deferred / Dropped Proposals (with Technical Rationale)
 
 | Proposal | Title | Rationale |
 | :--- | :--- | :--- |
