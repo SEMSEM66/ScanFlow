@@ -180,3 +180,19 @@ Grouped by feature. Per item:
   - Steps: (a) `"Zuschneiden"` auf einem schmalen iPhone öffnen und die untere Leiste prüfen; VoiceOver aktivieren und Ecken/Markierungen testen. (b) In der ScanFlow-Kamera ein Foto aufnehmen und VoiceOver-Ansage prüfen. (c) Bei App-Neustart über `"Öffnen mit ScanFlow"` prüfen, dass kein Onboarding-Dialog über den Import springt.
   - Expected: `"Zuschneiden"` bleibt nie im Lade-Spinner hängen, alle 44-pt-Buttons sind erreichbar, VoiceOver benennt Ecken/Markierungen klar, und Kaltstart-Import kollidiert nicht mit dem Onboarding.
   - Result: `UNVERIFIED (needs iPhone)`
+
+---
+
+## Queue (Round 5 — `swarm/integration @ d66e754`)
+
+### Schwarz-Weiß Otsu, Rechnungsdaten & Mail-Budget (`r5-imaging-bw-invoice`, `r5-export-steuer-sec`)
+- [ ] **26. Thermobeleg (Kassenbon) im Filter "Schwarz-Weiß" & Rechnungs-Erkennung**
+  - Where: Expo Go oder IPA (Rechnungsdaten im IPA)
+  - Steps: (a) Einen blassen Kassenbon scannen und auf `"Schwarz-Weiß"` stellen. (b) Eine deutsche Rechnung mit Netto/MwSt/Brutto-Zeile scannen -> `"Text anzeigen"` prüfen.
+  - Expected: Blasser Text bleibt im `"Schwarz-Weiß"`-Filter gut lesbar (kein Ausreißen dünner Ziffern); die Rechnung zeigt den Brutto-Gesamtbetrag (nicht Netto) und keine Stop-Wörter wie `"vom"` als Rechnungsnummer.
+  - Result: `UNVERIFIED (needs iPhone)`
+- [ ] **27. 10-Seiten-Export mit "Max. 2 MB" & Seitenzahl-Eingabe**
+  - Where: Expo Go oder IPA
+  - Steps: (a) Ein 10-seitiges Dokument (ohne OCR oder in Expo Go) mit `"Max. 2 MB"` exportieren. (b) In `"Seiten verwalten"` -> `"Verschieben nach…"` -> `"Zu bestimmter Seite…"` ungültigen Text wie `"2abc"` eingeben.
+  - Expected: Das 2-MB-PDF bleibt scharf lesbar und unter 2 MB; `"2abc"` wird sauber mit der Fehlermeldung abgewiesen statt auf Seite 2 zu springen.
+  - Result: `UNVERIFIED (needs iPhone)`

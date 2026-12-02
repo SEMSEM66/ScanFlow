@@ -792,7 +792,19 @@ All native functions live in the single local Expo module `modules/scanflow-ocr`
   - `onboardingState.ts` tracks fresh-install vs v2.1.0 `"Neu in 2.1.0"` state; `PermissionPrimerModal` explains local camera/photo usage when status is `'undetermined'` (gated on `!isLocked && isReady` and `Modal.onDismiss`).
   - `PdfToolkitService` threads `AbortSignal` through Phase 1 & Phase 2 (`saveScan`/`importPages`) with zero orphan temp files and `folderId` routing; `ImagePipelineService` wires `blankAndOrientation.ts` with 0 extra decodes for the 1-tap review banner in `app/document/[id].tsx`.
   - `SmartNamingService` / `organization.ts` supports bounded custom keyword rules (max 20 rules, `<= 2,048` B, `>= 2` char keywords).
-- **Verification Baseline (`swarm/integration @ dd2440c`):** `tsc`, `lint`, `check:corners` (152 files), `check:network` (154 files), and `npm test` (`556 passed, 0 skipped across 58/58 suites`) all pass; on-device flows remain `UNVERIFIED (needs iPhone)`.
+- **Verification Baseline (`swarm/integration @ d66e754`):** `tsc`, `lint`, `check:corners` (152 files), `check:network` (154 files), and `npm test` (`571 passed, 0 skipped across 58/58 suites`) all pass; on-device flows remain `UNVERIFIED (needs iPhone)`.
+
+---
+
+## 22. Round 5 Imaging, Export & Security Hardening (v2.1.0, `swarm/integration @ d66e754`)
+
+- **Adaptive Otsu `blackAndWhite` (`RENDER_VERSION = 4`, `src/imaging/background.ts`, `renderer.ts`, `pageState.ts`):**
+  - `adaptiveBwThreshold()` reuses `otsuThreshold()` on the normalized 128 px luminance copy, clamped to `[0.58, 0.80]` with `0.72` fallback on blank/low-variance pages, and passes the exact threshold to `enhancePixelReference` so GPU-vs-CPU parity and §8 gates hold (`verified by tests` in `__tests__/renderer.test.ts`, `__tests__/pageState.test.ts`, `__tests__/annotationsAndIdCard.test.ts`).
+- **Mail-Budget OCR Credit, BPP Jump & Zero-Base64 Batch ZIP (`ExportService.ts`, `ImagePipelineService.ts`):**
+  - `renderPdfBase64()` credits back unused `25 KB` OCR reserve when a page has no text layer; `renderForExportBudget()` jumps directly via `bpp` (`>= 0.35` / `72 dpi` floor) converging in `<= 3` encodes/page; `generateBatchZip()` writes `doc.save()` directly without `saveAsBase64` double-copy and cleans up `discardExport(dir)` in `catch`.
+- **DACH Invoice & Security/Reliability Fixes (`invoiceExtractor.ts`, `receiptCsv.ts`, `zip.ts`, `StorageService.ts`, `DocumentRepository.ts`, `PageEditorModal.tsx`):**
+  - `invoiceExtractor.ts` extracts rightmost gross totals (`Gesamtbrutto`/`Bruttobetrag`), checks adjacent Vision lines skipping VAT/subtotal labels, and requires `/\d/` in `invoiceNumber`.
+  - `receiptCsv.ts` strips NUL/C0/BiDi overrides, bounds cells to 1,000 chars, quotes `\t`; `zip.base64ToUint8` rejects `outLen > maxBytes` (`MAX_ZIP_BYTES`); `StorageService.pruneOrphanRenders` enforces `prev_` prefix, epoch `> 1_000_000_000`, and fail-closed clock-skew guard; `DocumentRepository.batchUpdatePages` chunks by 500 and `duplicatePage` uses `trackPageWrite`; `parsePageNumberInput` enforces strict `/^\d+$/`.
 
 ---
 
