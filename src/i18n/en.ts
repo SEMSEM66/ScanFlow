@@ -721,8 +721,8 @@ export const en: typeof de = {
     documentsMerged: 'Documents merged',
     exportReady: 'Export ready',
     pageDuplicated: 'Page duplicated',
-    pageMoved: 'Page moved to position {{page}}',
-    pagesUpdated: '{{count}} pages updated',
+    pageMoved: 'Page moved',
+    pagesUpdated: 'Pages updated',
   },
   onboarding: {
     welcomeTitle: 'Welcome to ScanFlow',

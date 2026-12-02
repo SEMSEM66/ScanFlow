@@ -681,7 +681,7 @@ export default function DocumentDetailScreen() {
     setPages(next);
     if (currentPage) setCurrentPageIndex(next.findIndex((p) => p.id === currentPage.id));
     await documentRepository.reorderPages(document.id, nextIds);
-    announce(formatString(t.accessibility.pageMoved, { page: to + 1 }));
+    announce(t.accessibility.pageMoved);
   };
 
   const handleDuplicatePage = async (pageId: string) => {
@@ -715,7 +715,7 @@ export default function DocumentDetailScreen() {
       }
       await loadDocumentData();
       ocrService.kick(400);
-      announce(formatString(t.accessibility.pagesUpdated, { count: pageIds.length }));
+      announce(t.accessibility.pagesUpdated);
     } catch (err) {
       safeError('[DocumentDetailScreen] Batch rotate failed:', err);
       Alert.alert(t.common.error, t.filters.batchUpdateFailed);
@@ -727,7 +727,7 @@ export default function DocumentDetailScreen() {
     try {
       await documentRepository.batchUpdatePages(document.id, pageIds, { filter });
       await loadDocumentData();
-      announce(formatString(t.accessibility.pagesUpdated, { count: pageIds.length }));
+      announce(t.accessibility.pagesUpdated);
     } catch (err) {
       safeError('[DocumentDetailScreen] Batch filter failed:', err);
       Alert.alert(t.common.error, t.filters.batchUpdateFailed);

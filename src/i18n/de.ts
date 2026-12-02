@@ -719,8 +719,8 @@ export const de = {
     documentsMerged: 'Dokumente zusammengefügt',
     exportReady: 'Export bereit',
     pageDuplicated: 'Seite dupliziert',
-    pageMoved: 'Seite auf Position {{page}} verschoben',
-    pagesUpdated: '{{count}} Seiten aktualisiert',
+    pageMoved: 'Seite verschoben',
+    pagesUpdated: 'Seiten aktualisiert',
   },
   onboarding: {
     welcomeTitle: 'Willkommen bei ScanFlow',
