@@ -40,26 +40,29 @@ HIGHLIGHTS & FUNKTIONEN:
 • Feineinstellungen für Helligkeit, Kontrast, Schärfe und Entrauschen
 
 🔤 OFFLINE-TEXTERKENNUNG & DURCHSUCHBARE PDFS (PRO)
-• Automatische Texterkennung (Apple Vision OCR) auf Deutsch und Englisch – vollkommen offline
-• Volltextsuche in der Mediathek: Finden Sie Dokumente anhand von Wörtern auf den gescannten Seiten
+• Automatische Texterkennung (Apple Vision OCR) mit frei wählbaren Erkennungssprachen (Standard: Deutsch & Englisch) – vollkommen offline
+• Volltextsuche in der Mediathek: Finden Sie Dokumente anhand von Wörtern auf den gescannten Seiten inklusive Treffer-Hervorhebung
+• Strukturierte Rechnungserkennung: IBAN, Betrag, Rechnungsnummer und Fälligkeit mit einem Tipp kopieren
 • Unsichtbare PDF-Textebene: Kopieren und durchsuchen Sie Texte in Apple Dateien, Vorschau oder Acrobat
-• Offline-Konvertierung von Dokumenten und PDFs in bearbeitbare Word-Dateien (.docx)
+• Offline-Konvertierung von Dokumenten und PDFs in bearbeitbare Word-Dateien (.docx) inkl. Tabellen
 
 🪪 AUSWEIS-MODUS AUF EINER A4-SEITE (PRO)
 • Geführte Vorder- und Rückseitenaufnahme für Personalausweise und Karten (ID-1 Format)
 • Perfekt zentrierte Platzierung beider Seiten im echten 1:1 Maßstab (85,6 × 54 mm) auf einer einzigen A4-Seite
-• Optionaler diagonaler Kopiervermerk als Schutzwasserzeichen (z.B. "Kopie – nur für Bankkonto")
+• Optionaler diagonaler Kopiervermerk als Schutzwasserzeichen mit Schnellauswahl (z.B. "Bankkonto", "Mietvertrag")
 
-✍️ VISUELLE UNTERSCHRIFTEN & ANMERKUNGEN (PRO)
+✍️ UNTERSCHRIFTEN, MARKIERUNGEN (PRO) & SCHWÄRZEN (FREE)
+• Sensible Daten dauerhaft schwärzen (dauerhaft ins exportierte Bild eingebrannt und automatisch aus PDF-Text, Word & Suche entfernt)
 • Unterschriften mit dem Finger oder Apple Pencil zeichnen, speichern und flexibel auf Seiten platzieren
 • Unterschriften von Papierdokumenten direkt abfotografieren und freistellen
 • Integrierter Textmarker, Datumsstempel und Notizen
 
-📦 PDF-TOOLKIT & BATCH-EXPORT (PRO)
+📦 PDF-TOOLKIT, STEUER-PAKET & EXPORT (PRO & FREE)
+• E-Mail-Größen-Presets (2 MB, 5 MB, 10 MB), Seitenbereich-Export, eigene Wasserzeichen und Seitenzahlen (Free)
 • Mehrere Dokumente direkt in der Mediathek zusammenfügen (Merge)
 • Seiten auswählen und in neue Dokumente extrahieren oder Dokumente an beliebiger Seite teilen (Split)
 • Passwortgeschützter PDF-Export mit nativer Apple PDFKit-Verschlüsselung
-• Mehrere Dokumente gemeinsam als kompakte ZIP-Datei über das Share Sheet exportieren
+• Batch-Export & Steuer-Paket: Mehrere Dokumente inkl. CSV-Rechnungsübersicht (Uebersicht.csv) als kompakte ZIP-Datei teilen
 • Vollständige Mediathek-Sicherung (Full ZIP Backup & Restore) über die Dateien-App
 
 🔒 ECHTE PRIVATSPHÄRE & SICHERHEIT
@@ -111,26 +114,29 @@ FEATURES:
 • Fine adjustments for brightness, contrast, sharpness, and denoise
 
 🔤 OFFLINE OCR & SEARCHABLE PDF (PRO)
-• On-device Apple Vision text recognition in German and English — 100% offline
-• Full-text search across your library: find documents by matching words on pages
+• On-device Apple Vision text recognition with configurable recognition languages (default: German & English) — 100% offline
+• Full-text search across your library with in-document word highlighting
+• Structured invoice extraction: copy IBAN, totals, invoice numbers, and due dates in one tap
 • Searchable PDFs: invisible selectable text layer matching word positions
-• Convert any PDF or scan to editable Word (.docx) documents offline
+• Convert any PDF or scan to editable Word (.docx) documents with table reconstruction offline
 
 🪪 ID-CARD MODE ON A4 (PRO)
 • Guided front and back capture for ID cards and driver’s licenses (ID-1 standard)
 • Both sides centered at true 1:1 physical scale (85.6 × 54 mm) on a single A4 page
-• Optional purpose watermark for fraud protection (e.g., "Copy – for rental only")
+• Optional purpose watermark presets for fraud protection (e.g., "Copy – for rental only")
 
-✍️ VISUAL SIGNATURES & MARKING (PRO)
+✍️ SIGNATURES, MARKING (PRO) & REDACTION (FREE)
+• Permanent redaction: black out sensitive data (burned into exported pixels and scrubbed from PDF text, Word, and search)
 • Draw signatures with finger or Apple Pencil, save, and place seamlessly on pages
 • Extract paper signatures directly from camera photos to transparent ink
 • Highlighter pen, date stamps, and text annotations
 
-📦 PDF TOOLKIT & BATCH EXPORT (PRO)
+📦 PDF TOOLKIT, TAX BUNDLE & EXPORT (PRO & FREE)
+• Mail-size PDF presets (2 MB, 5 MB, 10 MB), page-range export, custom watermarks, and corner page numbers (Free)
 • Merge multiple documents into one
 • Extract selected pages or split documents at any page
 • Password-protected PDF export with Apple PDFKit encryption
-• Batch ZIP export: package multiple documents into a single archive
+• Batch ZIP & Tax Bundle export: package multiple PDFs alongside a structured CSV invoice summary
 • Full-library ZIP Backup & Restore via the Files app (iCloud Drive / local storage)
 
 🔒 PRIVACY & SECURITY

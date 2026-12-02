@@ -2,15 +2,14 @@
 
 **App:** ScanFlow  
 **Bundle ID:** `com.scanflow.app`  
-**Version:** 2.0.0 (Build 1)
+**Version:** 2.1.0 (Build 1)
 
 ---
 
 ## 1. Demo & Testing Account Information
 
 - **No login / account required:** ScanFlow is a 100% offline document scanner and PDF utility. The app does not require, support, or offer user registration or accounts.
-- **In-App Purchases / StoreKit 2:** StoreKit 2 products are configured in App Store Connect. Apple Sandbox testing accounts can be used to purchase and restore ScanFlow Pro subscriptions.
-- **Expo Go / Sandbox Simulation:** In settings (*Einstellungen*), a developer toggle is provided to simulate Pro access when testing on builds without active StoreKit sandbox environments.
+- **In-App Purchases / StoreKit 2:** StoreKit 2 products are configured in App Store Connect. Apple Sandbox testing accounts should be used to purchase and restore ScanFlow Pro subscriptions in TestFlight and Release builds (no developer Pro simulation toggle is exposed in Release builds).
 
 ---
 
@@ -35,7 +34,7 @@
 
 ### D. Security & App Lock
 1. Open **Einstellungen** (Settings) → enable **App-Sperre**.
-2. Test Face ID / Touch ID or set a 6-digit ScanFlow PIN.
+2. Test Face ID / Touch ID or set a 4- or 6-digit ScanFlow PIN.
 3. Lock the phone or send the app to the background → reopening requires Face ID or PIN to view content.
 
 ---
