@@ -73,6 +73,25 @@ export function movePageToIndex(
   return next;
 }
 
+/**
+ * Strictly parses a 1-based page number from user input (`1 .. maxPage`).
+ * Rejects empty strings, decimals, signs, and trailing non-digits such as `"2abc"`.
+ */
+export function parsePageNumberInput(raw: string | undefined | null, maxPage: number): number | null {
+  if (raw == null || !Number.isInteger(maxPage) || maxPage < 1) {
+    return null;
+  }
+  const trimmed = raw.trim();
+  if (!/^\d+$/.test(trimmed)) {
+    return null;
+  }
+  const parsed = Number.parseInt(trimmed, 10);
+  if (!Number.isSafeInteger(parsed) || parsed < 1 || parsed > maxPage) {
+    return null;
+  }
+  return parsed;
+}
+
 /** File name without characters that iOS / receiving apps dislike. */
 export function sanitizeFileName(title: string): string {
   const clean = title

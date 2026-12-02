@@ -208,15 +208,21 @@ export class StorageService {
           safeWarn('[StorageService] Blocked unsafe orphan render path:', candidate);
           continue;
         }
+        if (!name.startsWith('prev_')) continue;
         if (activePreviewUris.has(candidate)) continue;
 
         const info = await FileSystem.getInfoAsync(candidate);
         if (!info.exists || info.isDirectory) continue;
 
-        if (typeof info.modificationTime !== 'number' || !Number.isFinite(info.modificationTime)) {
+        if (
+          typeof info.modificationTime !== 'number' ||
+          !Number.isFinite(info.modificationTime) ||
+          info.modificationTime <= 1_000_000_000
+        ) {
           continue;
         }
-        if (nowMs - info.modificationTime * 1000 < minAgeMs) continue;
+        const modMs = info.modificationTime * 1000;
+        if (nowMs < modMs || nowMs - modMs < minAgeMs) continue;
 
         await FileSystem.deleteAsync(candidate, { idempotent: true });
         deleted += 1;

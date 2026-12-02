@@ -5,6 +5,7 @@ import {
   MIN_PDF_PASSWORD_LENGTH,
   deduplicateFileNames,
   movePageToIndex,
+  parsePageNumberInput,
   planPageExtraction,
   planPageSplit,
   sanitizeFileName,
@@ -159,6 +160,27 @@ describe('documentOperations (M1 PDF Toolkit)', () => {
       expect(validatePdfPassword('secret', 'secreX')).toEqual({ valid: false, reason: 'mismatch' });
       expect(validatePdfPassword('1234', '1234')).toEqual({ valid: true });
       expect(validatePdfPassword('StrengGeheim!2026', 'StrengGeheim!2026')).toEqual({ valid: true });
+    });
+  });
+
+  describe('parsePageNumberInput', () => {
+    it('accepts valid integer page numbers from 1..maxPage with optional whitespace', () => {
+      expect(parsePageNumberInput('1', 50)).toBe(1);
+      expect(parsePageNumberInput('50', 50)).toBe(50);
+      expect(parsePageNumberInput('  27  ', 50)).toBe(27);
+    });
+
+    it('rejects trailing garbage, zero, negatives, decimals, empty strings, and out-of-range values', () => {
+      expect(parsePageNumberInput('2abc', 50)).toBeNull();
+      expect(parsePageNumberInput('0', 50)).toBeNull();
+      expect(parsePageNumberInput('-1', 50)).toBeNull();
+      expect(parsePageNumberInput('1.5', 50)).toBeNull();
+      expect(parsePageNumberInput('', 50)).toBeNull();
+      expect(parsePageNumberInput('   ', 50)).toBeNull();
+      expect(parsePageNumberInput(null, 50)).toBeNull();
+      expect(parsePageNumberInput(undefined, 50)).toBeNull();
+      expect(parsePageNumberInput('51', 50)).toBeNull();
+      expect(parsePageNumberInput('1', 0)).toBeNull();
     });
   });
 });
