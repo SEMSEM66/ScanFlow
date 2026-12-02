@@ -45,19 +45,27 @@ const HEADERS_EN = [
   'Filename',
 ] as const;
 
+export const MAX_CSV_CELL_LENGTH = 1000;
+
 const FORMULA_TRIGGER_CHARS = new Set(['=', '+', '-', '@']);
+// Strip NUL, C0 controls (except \t, \n, \r), DEL, and Unicode BiDi override/isolate controls
+const UNSAFE_CSV_CONTROLS_RE = /[\u0000-\u0008\u000B\u000C\u000E-\u001F\u007F\u202A-\u202E\u2066-\u2069]/g;
 
 /**
- * Neutralizes spreadsheet formula injection (inspecting `trimStart()` so leading
- * spaces/tabs cannot bypass) and applies RFC-4180 quoting for `;`, `"`, `\r`, `\n`.
+ * Strips unsafe control/BiDi characters, bounds length to `MAX_CSV_CELL_LENGTH`,
+ * neutralizes spreadsheet formula injection (inspecting `trimStart()` so leading
+ * spaces/tabs cannot bypass), and applies RFC-4180 quoting for `;`, `"`, `\t`, `\r`, `\n`.
  */
 export function sanitizeCsvCell(value: string | null | undefined): string {
   const raw = value == null ? '' : String(value);
-  const trimmed = raw.trimStart();
+  const cleaned = raw.replace(UNSAFE_CSV_CONTROLS_RE, '');
+  const bounded =
+    cleaned.length > MAX_CSV_CELL_LENGTH ? cleaned.slice(0, MAX_CSV_CELL_LENGTH) : cleaned;
+  const trimmed = bounded.trimStart();
   const neutralized =
-    trimmed.length > 0 && FORMULA_TRIGGER_CHARS.has(trimmed[0]) ? `'${raw}` : raw;
+    trimmed.length > 0 && FORMULA_TRIGGER_CHARS.has(trimmed[0]) ? `'${bounded}` : bounded;
 
-  if (/[;"\r\n]/.test(neutralized)) {
+  if (/[;"\t\r\n]/.test(neutralized)) {
     return `"${neutralized.replace(/"/g, '""')}"`;
   }
   return neutralized;

@@ -5,6 +5,7 @@ import {
   buildReceiptSummaryCsv,
   deduplicateBatchPdfNames,
   formatCsvDate,
+  MAX_CSV_CELL_LENGTH,
   RECEIPT_CSV_FILENAME,
   sanitizeCsvCell,
 } from '../src/utils/receiptCsv';
@@ -135,5 +136,25 @@ describe('receiptCsv (PROD3-1)', () => {
       [RECEIPT_CSV_FILENAME, 'Uebersicht.pdf']
     );
     expect(reserved).toEqual(['Uebersicht (2).pdf', 'Uebersicht (3).pdf']);
+  });
+
+  it('strips NUL, C0 controls (except \\t, \\n, \\r), BiDi overrides, quotes tabs, and bounds length (SEC4-1)', () => {
+    // Strips NUL and C0 controls (except \t, \n, \r) and BiDi overrides
+    expect(sanitizeCsvCell('Rechnung\u0000\u0007\u001B\u007F 2026')).toBe('Rechnung 2026');
+    expect(sanitizeCsvCell('Steuer\u202A\u202E\u2066\u2069Beleg')).toBe('SteuerBeleg');
+
+    // Quotes cells containing \t
+    expect(sanitizeCsvCell('Spalte1\tSpalte2')).toBe('"Spalte1\tSpalte2"');
+
+    // Neutralizes leading [=+-@] even after stripping leading controls/BiDi/whitespace
+    expect(sanitizeCsvCell('\u0000\u202E\u0007  =HYPERLINK("x")')).toBe("'  =HYPERLINK(\"x\")".replace('"x"', '""x""').replace(/^/, '"').replace(/$/, '"'));
+    const formulaWithControls = sanitizeCsvCell('\u0000\u202E\t+1+1');
+    expect(formulaWithControls.startsWith('"\'')).toBe(true);
+    expect(formulaWithControls).not.toContain('\u0000');
+    expect(formulaWithControls).not.toContain('\u202E');
+
+    // Enforces MAX_CSV_CELL_LENGTH
+    const longText = 'A'.repeat(MAX_CSV_CELL_LENGTH + 250);
+    expect(sanitizeCsvCell(longText)).toHaveLength(MAX_CSV_CELL_LENGTH);
   });
 });

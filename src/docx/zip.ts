@@ -125,8 +125,8 @@ export function uint8ToBase64(bytes: Uint8Array): string {
   return chunks.length === 1 ? chunks[0] : chunks.join('');
 }
 
-/** Decodes a standard base64 string into bytes. */
-export function base64ToUint8(b64: string): Uint8Array {
+/** Decodes a standard base64 string into bytes, rejecting outputs larger than `maxBytes` before allocation. */
+export function base64ToUint8(b64: string, maxBytes: number = MAX_ZIP_BYTES): Uint8Array {
   const strLen = b64.length;
   let cleanLen = 0;
   let padCount = 0;
@@ -156,10 +156,16 @@ export function base64ToUint8(b64: string): Uint8Array {
     throw new Error('Invalid base64 input');
   }
   if (cleanLen === 0) {
+    if (maxBytes < 0) {
+      throw new Error(`base64ToUint8: decoded size (0 bytes) exceeds limit (${maxBytes} bytes)`);
+    }
     return new Uint8Array(0);
   }
 
   const outLen = ((cleanLen * 3) >> 2) - padCount;
+  if (!Number.isFinite(maxBytes) || outLen > maxBytes) {
+    throw new Error(`base64ToUint8: decoded size (${outLen} bytes) exceeds limit (${maxBytes} bytes)`);
+  }
   const out = new Uint8Array(outLen);
 
   let p = 0;

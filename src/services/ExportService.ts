@@ -1,3 +1,4 @@
+import type { PDFDocument } from 'pdf-lib';
 import * as Print from 'expo-print';
 import * as Sharing from 'expo-sharing';
 import * as FileSystem from 'expo-file-system/legacy';
@@ -109,36 +110,46 @@ export class ExportService {
     const wantsPassword = typeof opts.password === 'string' && opts.password.length > 0;
     const rawTarget = wantsPassword ? `${dir}__unencrypted_${Date.now()}.pdf` : target;
 
-    let rawUri = rawTarget;
     try {
-      const b64 = await this.renderPdfBase64(title, pages, opts);
-      await FileSystem.writeAsStringAsync(rawTarget, b64, { encoding: FileSystem.EncodingType.Base64 });
+      let rawUri = rawTarget;
+      try {
+        const doc = await this.renderPdfDocument(title, pages, opts);
+        const b64 = await doc.saveAsBase64();
+        await FileSystem.writeAsStringAsync(rawTarget, b64, { encoding: FileSystem.EncodingType.Base64 });
+      } catch (err) {
+        safeWarn('[ExportService] pdf-lib export failed, falling back to expo-print', err);
+        rawUri = await this.generatePdfWithPrint(title, pages, opts, dir, wantsPassword ? rawTarget : undefined);
+      }
+
+      if (!wantsPassword) {
+        return rawUri;
+      }
+
+      try {
+        const native = ScanFlowOcr;
+        if (!native || typeof native.encryptPdfAsync !== 'function') {
+          throw new Error('PDF password encryption requires the native ScanFlow module.');
+        }
+        const encrypted = await native.encryptPdfAsync(rawUri, target, opts.password!);
+        if (!encrypted || !encrypted.isEncrypted || !encrypted.isLocked) {
+          await FileSystem.deleteAsync(target, { idempotent: true });
+          throw new Error('Encrypted PDF failed post-write lock verification.');
+        }
+        return target;
+      } finally {
+        await FileSystem.deleteAsync(rawUri, { idempotent: true });
+      }
     } catch (err) {
-      safeWarn('[ExportService] pdf-lib export failed, falling back to expo-print', err);
-      rawUri = await this.generatePdfWithPrint(title, pages, opts, dir, wantsPassword ? rawTarget : undefined);
-    }
-
-    if (!wantsPassword) {
-      return rawUri;
-    }
-
-    try {
-      const native = ScanFlowOcr;
-      if (!native || typeof native.encryptPdfAsync !== 'function') {
-        throw new Error('PDF password encryption requires the native ScanFlow module.');
-      }
-      const encrypted = await native.encryptPdfAsync(rawUri, target, opts.password!);
-      if (!encrypted || !encrypted.isEncrypted || !encrypted.isLocked) {
-        await FileSystem.deleteAsync(target, { idempotent: true });
-        throw new Error('Encrypted PDF failed post-write lock verification.');
-      }
-      return target;
-    } finally {
-      await FileSystem.deleteAsync(rawUri, { idempotent: true });
+      await this.discardExport(dir);
+      throw err;
     }
   }
 
-  private async renderPdfBase64(title: string, pages: DocumentPage[], opts: ExportOptions): Promise<string> {
+  private async renderPdfDocument(
+    title: string,
+    pages: DocumentPage[],
+    opts: ExportOptions
+  ): Promise<PDFDocument> {
     const budgetLimit = opts.maxBytes ?? (opts.mailPreset && opts.mailPreset !== 'none' ? MAIL_SIZE_LIMITS[opts.mailPreset] : undefined);
     const plan = budgetLimit
       ? planMailBudget(pages.length, budgetLimit, {
@@ -148,17 +159,21 @@ export class ExportService {
       : null;
 
     let usedImageBytes = 0;
-    const doc = await buildPdf(
+    let remainingTextLayerReserve = plan ? plan.textLayerOverheadBytes : 0;
+    return buildPdf(
       pages.length,
       async (i) => {
         const text = await this.pageText(pages[i], i, opts);
         let r;
         if (plan) {
+          if (!text || text.length === 0) {
+            remainingTextLayerReserve = Math.max(0, remainingTextLayerReserve - 25 * 1024);
+          }
           const remainingPages = pages.length - i;
           const overhead =
             plan.pdfOverheadBytes +
             plan.encryptionOverheadBytes +
-            plan.textLayerOverheadBytes;
+            remainingTextLayerReserve;
           const dynamicBudget = Math.max(
             30 * 1024,
             Math.floor((plan.maxBytes * 0.95 - overhead - usedImageBytes) / remainingPages)
@@ -177,7 +192,6 @@ export class ExportService {
         onProgress: opts.onProgress,
       }
     );
-    return doc.saveAsBase64();
   }
 
   /**
@@ -205,74 +219,79 @@ export class ExportService {
       throw new Error('generateBatchZip: no documents to export');
     }
     const dir = await this.freshExportDir();
-    const includeCsv = Boolean(options?.includeReceiptCsv);
-    const locale = options?.locale ?? 'de';
-    const fileNames = includeCsv
-      ? deduplicateBatchPdfNames(items.map((item) => item.title), sanitizeFileName)
-      : deduplicateFileNames(items.map((item) => item.title), '.pdf', sanitizeFileName);
+    try {
+      const includeCsv = Boolean(options?.includeReceiptCsv);
+      const locale = options?.locale ?? 'de';
+      const fileNames = includeCsv
+        ? deduplicateBatchPdfNames(items.map((item) => item.title), sanitizeFileName)
+        : deduplicateFileNames(items.map((item) => item.title), '.pdf', sanitizeFileName);
 
-    const zipEntries: ZipEntryInput[] = [];
-    const csvRows: ReceiptCsvRow[] = [];
+      const zipEntries: ZipEntryInput[] = [];
+      const csvRows: ReceiptCsvRow[] = [];
 
-    for (let i = 0; i < items.length; i++) {
-      const item = items[i];
-      opts.onProgress?.(i + 1, items.length);
-      const pdfB64 = await this.renderPdfBase64(item.title, item.pages, {
-        ...opts,
-        onProgress: undefined,
-      });
-      zipEntries.push({
-        name: fileNames[i],
-        data: base64ToUint8(pdfB64),
-      });
+      for (let i = 0; i < items.length; i++) {
+        const item = items[i];
+        opts.onProgress?.(i + 1, items.length);
+        const doc = await this.renderPdfDocument(item.title, item.pages, {
+          ...opts,
+          onProgress: undefined,
+        });
+        zipEntries.push({
+          name: fileNames[i],
+          data: await doc.save(),
+        });
+
+        if (includeCsv) {
+          const docId = item.id ?? item.pages[0]?.documentId;
+          let redactedText = '';
+          if (docId) {
+            try {
+              const textMap = await ocrService.textForDocument(docId, item.pages);
+              redactedText = item.pages
+                .map((p) => textMap.get(p.id)?.text ?? '')
+                .filter((t) => t.length > 0)
+                .join('\n');
+            } catch (err) {
+              safeWarn(`[ExportService] CSV OCR read skipped for ${docId}`, err);
+            }
+          }
+          const invoice = extractInvoiceData(redactedText);
+          const folderName = item.folderId ? options?.folderNames?.get(item.folderId) ?? '' : '';
+          csvRows.push({
+            title: item.title,
+            date: formatCsvDate(item.createdAt, locale),
+            folder: folderName,
+            tags: item.tags ?? [],
+            invoiceNumber: invoice.invoiceNumber,
+            amountCents: invoice.amountCents,
+            totalAmount: invoice.totalAmount,
+            iban: invoice.ibanFormatted ?? invoice.iban,
+            bic: invoice.bic,
+            dueDate: invoice.dueDate,
+            fileName: fileNames[i],
+          });
+        }
+      }
 
       if (includeCsv) {
-        const docId = item.id ?? item.pages[0]?.documentId;
-        let redactedText = '';
-        if (docId) {
-          try {
-            const textMap = await ocrService.textForDocument(docId, item.pages);
-            redactedText = item.pages
-              .map((p) => textMap.get(p.id)?.text ?? '')
-              .filter((t) => t.length > 0)
-              .join('\n');
-          } catch (err) {
-            safeWarn(`[ExportService] CSV OCR read skipped for ${docId}`, err);
-          }
-        }
-        const invoice = extractInvoiceData(redactedText);
-        const folderName = item.folderId ? options?.folderNames?.get(item.folderId) ?? '' : '';
-        csvRows.push({
-          title: item.title,
-          date: formatCsvDate(item.createdAt, locale),
-          folder: folderName,
-          tags: item.tags ?? [],
-          invoiceNumber: invoice.invoiceNumber,
-          amountCents: invoice.amountCents,
-          totalAmount: invoice.totalAmount,
-          iban: invoice.ibanFormatted ?? invoice.iban,
-          bic: invoice.bic,
-          dueDate: invoice.dueDate,
-          fileName: fileNames[i],
+        const csvString = buildReceiptSummaryCsv(csvRows, locale);
+        zipEntries.push({
+          name: RECEIPT_CSV_FILENAME,
+          data: utf8Encode(csvString),
         });
       }
-    }
 
-    if (includeCsv) {
-      const csvString = buildReceiptSummaryCsv(csvRows, locale);
-      zipEntries.push({
-        name: RECEIPT_CSV_FILENAME,
-        data: utf8Encode(csvString),
+      const zipBytes = buildZip(zipEntries);
+      zipEntries.length = 0;
+      const target = `${dir}${sanitizeFileName(archiveTitle)}.zip`;
+      await FileSystem.writeAsStringAsync(target, uint8ToBase64(zipBytes), {
+        encoding: FileSystem.EncodingType.Base64,
       });
+      return target;
+    } catch (err) {
+      await this.discardExport(dir);
+      throw err;
     }
-
-    const zipBytes = buildZip(zipEntries);
-    zipEntries.length = 0;
-    const target = `${dir}${sanitizeFileName(archiveTitle)}.zip`;
-    await FileSystem.writeAsStringAsync(target, uint8ToBase64(zipBytes), {
-      encoding: FileSystem.EncodingType.Base64,
-    });
-    return target;
   }
 
   /** Text layer of one page; a failing recognition only costs this page its text layer. */
@@ -334,34 +353,44 @@ img { width: 100%; height: 100%; object-fit: fill; display: block; }
   /** Renders one page as JPG at the chosen DPI / quality. */
   async generateJpg(title: string, page: DocumentPage, pageIndex: number, opts: ExportOptions): Promise<string> {
     const dir = await this.freshExportDir();
-    const r = await imagePipeline.renderForExport(page, opts.dpi, opts.quality);
-    const target = `${dir}${sanitizeFileName(title)}${pageIndex > 0 ? `-${pageIndex + 1}` : ''}.jpg`;
-    await FileSystem.writeAsStringAsync(target, r.base64, { encoding: FileSystem.EncodingType.Base64 });
-    opts.onProgress?.(1, 1);
-    return target;
+    try {
+      const r = await imagePipeline.renderForExport(page, opts.dpi, opts.quality);
+      const target = `${dir}${sanitizeFileName(title)}${pageIndex > 0 ? `-${pageIndex + 1}` : ''}.jpg`;
+      await FileSystem.writeAsStringAsync(target, r.base64, { encoding: FileSystem.EncodingType.Base64 });
+      opts.onProgress?.(1, 1);
+      return target;
+    } catch (err) {
+      await this.discardExport(dir);
+      throw err;
+    }
   }
 
   /** Renders multiple pages as JPGs and packages them into a ZIP archive. */
   async generateMultiJpgZip(title: string, pages: DocumentPage[], opts: ExportOptions): Promise<string> {
     const dir = await this.freshExportDir();
-    const zipEntries: ZipEntryInput[] = [];
-    const padLen = Math.max(2, String(pages.length).length);
-    for (let i = 0; i < pages.length; i++) {
-      opts.onProgress?.(i + 1, pages.length);
-      const r = await imagePipeline.renderForExport(pages[i], opts.dpi, opts.quality);
-      const pageNumStr = String(i + 1).padStart(padLen, '0');
-      zipEntries.push({
-        name: `${sanitizeFileName(title)}-${pageNumStr}.jpg`,
-        data: base64ToUint8(r.base64),
+    try {
+      const zipEntries: ZipEntryInput[] = [];
+      const padLen = Math.max(2, String(pages.length).length);
+      for (let i = 0; i < pages.length; i++) {
+        opts.onProgress?.(i + 1, pages.length);
+        const r = await imagePipeline.renderForExport(pages[i], opts.dpi, opts.quality);
+        const pageNumStr = String(i + 1).padStart(padLen, '0');
+        zipEntries.push({
+          name: `${sanitizeFileName(title)}-${pageNumStr}.jpg`,
+          data: base64ToUint8(r.base64),
+        });
+      }
+      const zipBytes = buildZip(zipEntries);
+      zipEntries.length = 0;
+      const target = `${dir}${sanitizeFileName(title)}.zip`;
+      await FileSystem.writeAsStringAsync(target, uint8ToBase64(zipBytes), {
+        encoding: FileSystem.EncodingType.Base64,
       });
+      return target;
+    } catch (err) {
+      await this.discardExport(dir);
+      throw err;
     }
-    const zipBytes = buildZip(zipEntries);
-    zipEntries.length = 0;
-    const target = `${dir}${sanitizeFileName(title)}.zip`;
-    await FileSystem.writeAsStringAsync(target, uint8ToBase64(zipBytes), {
-      encoding: FileSystem.EncodingType.Base64,
-    });
-    return target;
   }
 
   /**
@@ -396,14 +425,19 @@ img { width: 100%; height: 100%; object-fit: fill; display: block; }
     emptyPageNote?: string
   ): Promise<string> {
     const dir = await this.freshExportDir();
-    const target = `${dir}${sanitizeFileName(title)}.docx`;
-    const b64 = buildDocxBase64({
-      title,
-      pages,
-      emptyPageNote,
-    });
-    await FileSystem.writeAsStringAsync(target, b64, { encoding: FileSystem.EncodingType.Base64 });
-    return target;
+    try {
+      const target = `${dir}${sanitizeFileName(title)}.docx`;
+      const b64 = buildDocxBase64({
+        title,
+        pages,
+        emptyPageNote,
+      });
+      await FileSystem.writeAsStringAsync(target, b64, { encoding: FileSystem.EncodingType.Base64 });
+      return target;
+    } catch (err) {
+      await this.discardExport(dir);
+      throw err;
+    }
   }
 
   /**

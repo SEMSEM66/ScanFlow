@@ -4,7 +4,9 @@
  * only files inside the export directory are ever deleted.
  */
 import { beforeEach, describe, expect, it, jest } from '@jest/globals';
+import { PDFDocument } from 'pdf-lib';
 import { base64ToUint8 } from '../src/docx';
+import { readZip } from '../src/docx/zip';
 import { exportFolderOf, exportService } from '../src/services/ExportService';
 
 type AsyncFn = (...args: unknown[]) => Promise<unknown>;
@@ -198,5 +200,102 @@ describe('generateBatchZip with receipt CSV (PROD3-1)', () => {
     expect(zipText).toContain('Steuer 2026');
     expect(zipText).toContain('RE-42');
     expect(zipText).toContain('50,00');
+  });
+
+  it('produces valid readZip archives without calling doc.saveAsBase64() (IMG4-4)', async () => {
+    const saveAsB64Spy = jest.spyOn(PDFDocument.prototype, 'saveAsBase64');
+    const page = {
+      id: 'p1',
+      documentId: 'doc-1',
+      pageNumber: 1,
+      originalUri: 'file:///orig.jpg',
+      previewUri: 'file:///prev.jpg',
+      filter: 'auto' as const,
+      rotation: 0 as const,
+      corners: null,
+      pageFormat: 'a4' as const,
+      adjustments: { brightness: 0, contrast: 1, sharpness: 0, denoise: false },
+      proxyUri: null,
+      renderKey: null,
+      legacyOriginalUri: null,
+      createdAt: 1,
+      updatedAt: 1,
+    };
+
+    try {
+      await exportService.generateBatchZip(
+        [{ id: 'doc-1', title: 'Beleg', pages: [page] }],
+        { dpi: 200, quality: 'medium' },
+        'Batch'
+      );
+
+      expect(saveAsB64Spy).not.toHaveBeenCalled();
+      const writtenB64 = mockWriteFile.mock.calls[0][1] as string;
+      const entries = readZip(base64ToUint8(writtenB64));
+      expect(entries.has('Beleg.pdf')).toBe(true);
+      const pdfBytes = entries.get('Beleg.pdf')!;
+      const loaded = await PDFDocument.load(pdfBytes);
+      expect(loaded.getPageCount()).toBe(1);
+    } finally {
+      saveAsB64Spy.mockRestore();
+    }
+  });
+
+  it('deletes exportDir/<ts>/ on mid-batch failure and on export write errors (SEC4-1)', async () => {
+    const page = {
+      id: 'p1',
+      documentId: 'doc-1',
+      pageNumber: 1,
+      originalUri: 'file:///orig.jpg',
+      previewUri: 'file:///prev.jpg',
+      filter: 'auto' as const,
+      rotation: 0 as const,
+      corners: null,
+      pageFormat: 'a4' as const,
+      adjustments: { brightness: 0, contrast: 1, sharpness: 0, denoise: false },
+      proxyUri: null,
+      renderKey: null,
+      legacyOriginalUri: null,
+      createdAt: 1,
+      updatedAt: 1,
+    };
+
+    // Mid-batch failure on item 2
+    mockRenderForExport
+      .mockResolvedValueOnce({ base64: WHITE_JPEG, widthPt: 595.28, heightPt: 841.89 })
+      .mockRejectedValueOnce(new Error('render failed on doc 2'));
+
+    await expect(
+      exportService.generateBatchZip(
+        [
+          { id: 'doc-1', title: 'Beleg 1', pages: [page] },
+          { id: 'doc-2', title: 'Beleg 2', pages: [page] },
+        ],
+        { dpi: 200, quality: 'medium' }
+      )
+    ).rejects.toThrow('render failed on doc 2');
+
+    // freshExportDir deletes EXPORT_DIR once, then catch calls discardExport(dir) -> EXPORT_DIR<ts>/
+    const createdDir = mockMakeDir.mock.calls[0][0] as string;
+    expect(mockDelete).toHaveBeenCalledWith(createdDir, { idempotent: true });
+
+    // Also verify generateJpg, generateMultiJpgZip, and generateDocxFromPages clean up on failure
+    mockDelete.mockClear();
+    mockMakeDir.mockClear();
+    mockWriteFile.mockRejectedValueOnce(new Error('disk full'));
+    await expect(exportService.generateJpg('Scan', page, 0, { dpi: 200, quality: 'medium' })).rejects.toThrow('disk full');
+    expect(mockDelete).toHaveBeenCalledWith(mockMakeDir.mock.calls[0][0] as string, { idempotent: true });
+
+    mockDelete.mockClear();
+    mockMakeDir.mockClear();
+    mockWriteFile.mockRejectedValueOnce(new Error('disk full'));
+    await expect(exportService.generateMultiJpgZip('Scan', [page], { dpi: 200, quality: 'medium' })).rejects.toThrow('disk full');
+    expect(mockDelete).toHaveBeenCalledWith(mockMakeDir.mock.calls[0][0] as string, { idempotent: true });
+
+    mockDelete.mockClear();
+    mockMakeDir.mockClear();
+    mockWriteFile.mockRejectedValueOnce(new Error('disk full'));
+    await expect(exportService.generateDocxFromPages('Scan', [{ pageNumber: 1, lines: [] }])).rejects.toThrow('disk full');
+    expect(mockDelete).toHaveBeenCalledWith(mockMakeDir.mock.calls[0][0] as string, { idempotent: true });
   });
 });

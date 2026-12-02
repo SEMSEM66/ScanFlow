@@ -112,6 +112,19 @@ describe('ZIP & Base64 helpers (src/docx/zip.ts)', () => {
     expect(() => base64ToUint8('ABäD')).toThrow('Invalid base64 input');
     expect(() => base64ToUint8('SGVsbG8=SGVs')).toThrow('Invalid base64 input');
   });
+
+  it('rejects oversized base64 before allocating when outLen > maxBytes and decodes <= maxBytes identically (SEC4-3)', () => {
+    const payload = utf8Encode('0123456789A'); // 11 bytes
+    const b64 = uint8ToBase64(payload);
+
+    expect(base64ToUint8(b64, 11)).toEqual(payload);
+    expect(base64ToUint8(b64, 64)).toEqual(payload);
+    expect(() => base64ToUint8(b64, 10)).toThrow(/exceeds limit/);
+
+    // Even a huge declared size (e.g. 16 bytes) is rejected when maxBytes is 12 without allocating
+    const sixteen = uint8ToBase64(new Uint8Array(16));
+    expect(() => base64ToUint8(sixteen, 12)).toThrow(/exceeds limit/);
+  });
 });
 
 describe('DOCX layout reconstruction & OpenXML builder (src/docx/docxBuilder.ts)', () => {
