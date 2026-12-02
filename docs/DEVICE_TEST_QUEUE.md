@@ -145,3 +145,38 @@ Grouped by feature. Per item:
   - Steps: (a) Eine Querformat-/Ausweis-Seite in `"Markieren & Unterschrift"` öffnen, auf dunklem Bereich schwärzen und eine Notiz ziehen. (b) `"Exportieren"` öffnen -> Mail-Größen-Chips prüfen. (c) `"Werkzeuge"` öffnen und Layout prüfen.
   - Expected: Das Querformatbild wird nicht verzerrt, die Schwärzungsbox zeigt eine feine helle Kontur auf dunklem Hintergrund, alle Farb-Punkte und Export-Chips sind >= 44 pt groß und umbrechen sauber ohne Abschneiden auf schmalen iPhones.
   - Result: `UNVERIFIED (needs iPhone)`
+
+---
+
+## Queue (Round 4 — `swarm/integration @ dd2440c`)
+
+### Steuer-Paket, Wasserzeichen-Presets & Seitenzahlen (`r4-export-steuer`, `r4-power-ui`)
+- [ ] **21. Steuer-Paket (PDFs + CSV) aus der Mediathek teilen**
+  - Where: Sideloaded IPA (mit OCR)
+  - Steps: In `"Dokumente"` über `"Auswählen"` 2–3 Rechnungen (davon eine mit geschwärzter IBAN) markieren -> `"Teilen"` -> `"Steuer-Paket (PDFs + CSV)"` wählen -> ZIP in der Dateien-App öffnen und `Uebersicht.csv` ansehen.
+  - Expected: `Uebersicht.csv` öffnet sich in Numbers/Excel mit sauberen Umlauten und Semikolon-Spalten (`Titel`, `Betrag (EUR)`, `IBAN`, `BIC`, `Fälligkeit`); geschwärzte IBANs tauchen in der CSV **nicht** auf.
+  - Result: `UNVERIFIED (needs iPhone)`
+- [ ] **22. Wasserzeichen-Presets & Seitenzahlen im PDF-Export**
+  - Where: Expo Go oder IPA
+  - Steps: Ein mehrseitiges Dokument öffnen -> `"Exportieren"` -> `"Wasserzeichen"` einschalten, Preset `"ENTWURF"` oder eigenen Text testen -> `"Seitenzahlen"` einschalten (`"1 / N"` oder `"Seite 1 von N"`) -> `"Teilen"`.
+  - Expected: Jede PDF-Seite trägt das gewählte diagonale Wasserzeichen und unten rechts die Seitenzahl; auch auf schmalen iPhones umbrechen alle Chips sauber.
+  - Result: `UNVERIFIED (needs iPhone)`
+
+### Smart-Views & Seiten-Power-Aktionen (`r4-power-ui`, `r4-repo-backup-perf`)
+- [ ] **23. Mediathek-Filter ("Ohne Ordner", "Ohne Tags", "Letzte 30 Tage")**
+  - Where: Expo Go oder IPA
+  - Steps: In `"Dokumente"` in der Filterleiste `"Ohne Ordner"`, `"Ohne Tags"` und `"Letzte 30 Tage"` antippen; bei leerer Treffermenge auf `"Filter zurücksetzen"` tippen.
+  - Expected: Die Ansicht filtert sofort ohne Verzögerung; `"Ohne Ordner"` hebt eine aktive Ordnerauswahl sauber auf und `"Filter zurücksetzen"` stellt alle Dokumente wieder her.
+  - Result: `UNVERIFIED (needs iPhone)`
+- [ ] **24. Seiten duplizieren, direkt verschieben & Stapel-Drehen/-Filter**
+  - Where: Expo Go oder IPA (OCR-Erhalt bei Duplizieren im IPA)
+  - Steps: In einem mehrseitigen Dokument `"Seiten verwalten"` öffnen -> bei einer Seite `"Duplizieren"` und `"Verschieben nach…"` (`"An den Anfang (Seite 1)"` oder Seitenzahl) testen -> in `"Auswählen"` mehrere Seiten markieren und `"90° drehen"` sowie `"Filter"` anwenden.
+  - Expected: Alle Aktionen schließen und aktualisieren die Seitenliste sauber ohne Einfrieren; duplizierte Seiten behalten ihren OCR-Text.
+  - Result: `UNVERIFIED (needs iPhone)`
+
+### Zuschneiden-Fix, VoiceOver & Kaltstart (`r4-ui-a11y-contrast`, `r4-startup-import-storage`)
+- [ ] **25. Zuschneiden ohne Endlos-Spinner, VoiceOver & Kamera-Ansagen**
+  - Where: Expo Go oder IPA
+  - Steps: (a) `"Zuschneiden"` auf einem schmalen iPhone öffnen und die untere Leiste prüfen; VoiceOver aktivieren und Ecken/Markierungen testen. (b) In der ScanFlow-Kamera ein Foto aufnehmen und VoiceOver-Ansage prüfen. (c) Bei App-Neustart über `"Öffnen mit ScanFlow"` prüfen, dass kein Onboarding-Dialog über den Import springt.
+  - Expected: `"Zuschneiden"` bleibt nie im Lade-Spinner hängen, alle 44-pt-Buttons sind erreichbar, VoiceOver benennt Ecken/Markierungen klar, und Kaltstart-Import kollidiert nicht mit dem Onboarding.
+  - Result: `UNVERIFIED (needs iPhone)`

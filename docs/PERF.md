@@ -120,3 +120,18 @@ Measured on Node v24 `DatabaseSync` with real schema, indexes, realistic German 
   - 1–2 char queries (`"AB"`, `"EU"`): `FTS5 trigram` returns **0 hits** (requires `< 3` char `LIKE` fallback). Result: `PERF-1` FTS5 deferred per `docs/DECISIONS.md` D4.
 - **Zero-Extra-Decode `blankAndOrientation` Wiring (`r3-imaging-viewer`, `ImagePipelineService.ts`):**
   - `analyzePageContent()` reuses `detectOn`'s already-decoded 400 px RGBA buffer (when `detect: true`) or the 2-entry `decoded` LRU cache (when `detect: false`), with **0 extra `decodeFile` disk reads** (`verified by tests` in `__tests__/scanImport.test.ts`; on-device latency `UNVERIFIED (needs iPhone)`).
+
+---
+
+## 8. Round 4 Measured Benchmarks & Memory/SQLite Optimizations (`swarm/integration @ dd2440c`)
+
+- **Base64 LUT Codec (`r4-export-steuer`, `src/docx/zip.ts`):**
+  - Replaced character-by-character `.replace()` + `indexOf()` scan with a 256-entry `Int16Array` decode LUT and chunked `String.fromCharCode` encode (`CHUNK_SIZE = 16383`), preserving `SEC-4` malformed-padding/non-ASCII rejection (`verified by tests` in `__tests__/docx.test.ts`).
+  - Measured on Node v24 for a **10 MB** payload (reported by `@r4-export-steuer` in `#201`):
+    - **Encode (`uint8ToBase64`):** `1,043.4 ms → 239.6 ms` (**4.35x faster**)
+    - **Decode (`base64ToUint8`):** `535.3 ms → 236.6 ms` (**2.26x faster**)
+  - `ExportService.generateBatchZip` and `generateMultiJpgZip` clear `zipEntries.length = 0` immediately after `buildZip(zipEntries)` to release per-entry RAM.
+- **Backup N+1 SQLite Elimination (`r4-repo-backup-perf`, `PageTextRepository.ts`, `DocumentRepository.ts`, `BackupService.ts`):**
+  - Replaced per-page `pageTextRepository.get()` and per-document `documentRepository.exists()` loops with single `getAllMap()` and `getAllIds()` batch queries (`verified by tests` in `__tests__/backupService.test.ts`).
+- **Startup, Storage & Skia VRAM Hygiene (`r4-startup-storage`, `StorageService.ts`, `ImagePipelineService.ts`, `app/_layout.tsx`):**
+  - Moved `storageService.clearCaches()` into the pre-`isReady` `Promise.all` (zero incoming-URL race), batched `StorageService.dirSize()` in chunks of 16, added `pathGuard` + age-guarded `pruneOrphanRenders()`, wrapped all 5 `ImagePipelineService` Skia encodes in `try/finally` `SkImage.dispose()`, and queued `releaseMemory()` on `AppState` `'background'` (`verified by tests` in `__tests__/imagePipeline.test.ts`, `__tests__/storageService.test.ts`; real-device VRAM & cold-launch timing `UNVERIFIED (needs iPhone)`).
