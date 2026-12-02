@@ -3,7 +3,7 @@ import type { Adjustments, FilterType, Mat3, PageFormat, PageSize, Quad, RgbaIma
 import { DEFAULT_ADJUSTMENTS } from './types';
 import { FULL_QUAD, estimateAspectRatio, outputToSourceHomography, scaleQuad } from './geometry';
 import { dpiForMaxLongSide, pagePixelSize, resolvePageSize, rotatedAspect } from './pageFormat';
-import { BG_LONG_SIDE, backgroundSize, estimateBackground } from './background';
+import { BG_LONG_SIDE, adaptiveBwThreshold, backgroundSize, estimateBackground, normalizedLuminance } from './background';
 import { needsBackground, shaderParams } from './filters';
 import { ENHANCE_SKSL, WARP_SKSL } from './shaders';
 import { drawPageAnnotations, type PageAnnotation } from './annotations';
@@ -56,6 +56,8 @@ export interface PageGeometry {
 
 export interface RenderResult extends PageGeometry {
   image: SkImage;
+  /** Effective B&W threshold used for this render (present when filter is 'blackAndWhite'). */
+  bwThreshold?: number;
 }
 
 /** Page size / pixel size / homography for a source of srcW×srcH. Pure. */
@@ -215,6 +217,10 @@ export class PageRenderer {
       if (small !== mid) small.dispose?.();
       mid.dispose?.();
       const est = estimateBackground(rgba);
+      if (opts.filter === 'blackAndWhite') {
+        const normLuma = normalizedLuminance(rgba, est.background);
+        sp.bwThreshold = adaptiveBwThreshold(normLuma, est.width, est.height);
+      }
       bgImg = this.imageFromRgba(est.background, est.width, est.height);
       maskImg = this.imageFromRgba(est.borderMask, est.width, est.height);
       bgDims.width = est.width;
@@ -256,7 +262,15 @@ export class PageRenderer {
     bgImg.dispose?.();
     maskImg.dispose?.();
     if (work !== source) work.dispose?.();
-    return { image, page, widthPx: W, heightPx: H, dpi, H: geo.H };
+    return {
+      image,
+      page,
+      widthPx: W,
+      heightPx: H,
+      dpi,
+      H: geo.H,
+      ...(opts.filter === 'blackAndWhite' ? { bwThreshold: sp.bwThreshold } : {}),
+    };
   }
 
   encodeJpeg(image: SkImage, quality: number): string {

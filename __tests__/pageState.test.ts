@@ -1,5 +1,6 @@
 import { describe, expect, it } from '@jest/globals';
 import {
+  RENDER_VERSION,
   nextRotation,
   normalizePageFormat,
   normalizeRotation,
@@ -53,6 +54,7 @@ describe('page state', () => {
   });
 
   it('render key changes with every visible parameter', () => {
+    expect(RENDER_VERSION).toBe(4);
     const k = renderKey(state, 'preview');
     expect(renderKey({ ...state }, 'preview')).toBe(k);
     expect(renderKey({ ...state, filter: 'magicColor' }, 'preview')).not.toBe(k);

@@ -10,7 +10,7 @@ import { serializeAnnotations, type PageAnnotation } from './annotations';
  */
 
 /** Bump when the rendering maths change so cached previews are re-rendered. */
-export const RENDER_VERSION = 3;
+export const RENDER_VERSION = 4;
 
 export function parseCorners(json: string | null | undefined): Quad | null {
   if (!json) return null;

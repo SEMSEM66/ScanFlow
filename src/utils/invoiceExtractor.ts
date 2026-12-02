@@ -115,6 +115,8 @@ export function extractInvoiceData(text: string | null | undefined): ExtractedIn
   // Strict primary labels first, followed by secondary labels
   const primaryAmountLabels = [
     'Gesamtbetrag',
+    'Gesamtbrutto',
+    'Bruttobetrag',
     'Rechnungsbetrag',
     'Zu zahlen',
     'Zahlbetrag',
@@ -123,69 +125,68 @@ export function extractInvoiceData(text: string | null | undefined): ExtractedIn
   ];
   const secondaryAmountLabels = ['Gesamtsumme', 'Summe'];
 
-  const parseAmountMatch = (str: string): { formatted: string; cents: number } | null => {
-    // Matches "123,45" or "1.234,56" or "123.45"
-    const amountRegex = /(\d{1,6}(?:[.\s]\d{3})*,\d{2}|\d{1,6}\.\d{2})/;
-    const amtMatch = amountRegex.exec(str);
-    if (!amtMatch) return null;
-    const numPart = amtMatch[1].replace(/\s+/g, '');
-    let cents = 0;
-    if (numPart.includes(',')) {
-      const clean = numPart.replace(/\./g, '').replace(',', '.');
-      cents = Math.round(parseFloat(clean) * 100);
-    } else {
-      cents = Math.round(parseFloat(numPart) * 100);
+  const nonGrossNextLineRegex = /^(?:MwSt|USt|Zwischensumme|Netto|Steuer|Subtotal|VAT)\b/i;
+
+  const parseLastAmountMatch = (str: string): { formatted: string; cents: number } | null => {
+    // Matches "123,45" or "1.234,56" or "123.45" (excluding date prefixes like "15.12.2026")
+    const amountRegex = /(\d{1,6}(?:[.\s]\d{3})*,\d{2}|\d{1,6}\.\d{2})(?![.\d])/g;
+    let lastValid: { formatted: string; cents: number } | null = null;
+    let amtMatch: RegExpExecArray | null;
+    while ((amtMatch = amountRegex.exec(str)) !== null) {
+      const numPart = amtMatch[1].replace(/\s+/g, '');
+      let cents = 0;
+      if (numPart.includes(',')) {
+        const clean = numPart.replace(/\./g, '').replace(',', '.');
+        cents = Math.round(parseFloat(clean) * 100);
+      } else {
+        cents = Math.round(parseFloat(numPart) * 100);
+      }
+      if (!Number.isFinite(cents) || cents <= 0) continue;
+      const euros = (cents / 100).toFixed(2).replace('.', ',');
+      lastValid = {
+        formatted: `${euros} €`,
+        cents,
+      };
     }
-    if (!Number.isFinite(cents) || cents <= 0) return null;
-    const euros = (cents / 100).toFixed(2).replace('.', ',');
-    return {
-      formatted: `${euros} €`,
-      cents,
-    };
+    return lastValid;
   };
 
-  // Search by line containing labels
-  for (const label of primaryAmountLabels) {
-    const rx = new RegExp(`(?:${label})\\s*[:\\.]?\\s*(?:EUR|€)?\\s*([\\d.,\\s]+)(?:EUR|€)?`, 'i');
-    for (const line of lines) {
-      const lm = rx.exec(line);
-      if (lm) {
-        const parsed = parseAmountMatch(lm[1]);
-        if (parsed) {
-          foundTotal = parsed.formatted;
-          foundCents = parsed.cents;
-          break;
-        }
-      }
-    }
-    if (foundTotal) break;
-  }
-
-  if (!foundTotal) {
-    for (const label of secondaryAmountLabels) {
-      const rx = new RegExp(`(?:${label})\\s*[:\\.]?\\s*(?:EUR|€)?\\s*([\\d.,\\s]+)(?:EUR|€)?`, 'i');
-      for (const line of lines) {
+  const findTotalByLabels = (labels: string[]): { formatted: string; cents: number } | null => {
+    for (const label of labels) {
+      const rx = new RegExp(`(?:${label})(?:\\s*[:\\.]|\\s|$)`, 'i');
+      for (let i = 0; i < lines.length; i++) {
+        const line = lines[i];
         const lm = rx.exec(line);
-        if (lm) {
-          const parsed = parseAmountMatch(lm[1]);
-          if (parsed) {
-            foundTotal = parsed.formatted;
-            foundCents = parsed.cents;
-            break;
-          }
+        if (!lm) continue;
+        const afterLabel = line.slice(lm.index + lm[0].length);
+        const sameLine = parseLastAmountMatch(afterLabel);
+        if (sameLine) return sameLine;
+        if (i + 1 < lines.length && !nonGrossNextLineRegex.test(lines[i + 1])) {
+          const nextLine = parseLastAmountMatch(lines[i + 1]);
+          if (nextLine) return nextLine;
         }
       }
-      if (foundTotal) break;
     }
+    return null;
+  };
+
+  const totalMatch = findTotalByLabels(primaryAmountLabels) ?? findTotalByLabels(secondaryAmountLabels);
+  if (totalMatch) {
+    foundTotal = totalMatch.formatted;
+    foundCents = totalMatch.cents;
   }
 
   // 4. Invoice Number Extraction
   let foundInvNum: string | null = null;
   const invNumRegex =
-    /(?:Rechnungs-?Nr\.?|Rechnungsnummer|Beleg-?Nr\.?|Rechnung\s+Nr\.?)(?:\s*[:\.]?\s*|\s+)([A-Za-z0-9-_/]{3,32})\b/i;
-  const invMatch = invNumRegex.exec(raw);
-  if (invMatch) {
-    foundInvNum = invMatch[1].trim();
+    /(?:Rechnungs-?Nr\.?|Rechnungsnummer|Beleg-?Nr\.?|Rechnung\s+Nr\.?)(?:\s*[:\.]?\s*|\s+)([A-Za-z0-9-_/]{3,32})\b/gi;
+  let invMatch: RegExpExecArray | null;
+  while ((invMatch = invNumRegex.exec(raw)) !== null) {
+    const cand = invMatch[1].trim();
+    if (/\d/.test(cand)) {
+      foundInvNum = cand;
+      break;
+    }
   }
 
   // 5. Due Date Extraction
