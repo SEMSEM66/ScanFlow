@@ -119,5 +119,52 @@ Endbetrag: 250,00 EUR
       expect(extractInvoiceData('').iban).toBeNull();
       expect(hasDetectedInvoiceData(extractInvoiceData(undefined))).toBe(false);
     });
+
+    it('extracts rightmost gross amount on single-line net + VAT + gross and supports Bruttobetrag/Gesamtbrutto', () => {
+      const singleLine = extractInvoiceData('Gesamtbetrag netto 100,00 € MwSt 19,00 € Brutto 119,00 €');
+      expect(singleLine.totalAmount).toBe('119,00 €');
+      expect(singleLine.amountCents).toBe(11900);
+
+      const brutto = extractInvoiceData('Bruttobetrag: 238,00 EUR');
+      expect(brutto.totalAmount).toBe('238,00 €');
+      expect(brutto.amountCents).toBe(23800);
+
+      const gesamtBrutto = extractInvoiceData('Gesamtbrutto 59,50 €');
+      expect(gesamtBrutto.totalAmount).toBe('59,50 €');
+      expect(gesamtBrutto.amountCents).toBe(5950);
+    });
+
+    it('extracts split-line table total while skipping non-gross next lines like MwSt/Netto/Zwischensumme', () => {
+      const splitTable = extractInvoiceData(`
+        Zwischensumme
+        100,00 €
+        Gesamtbetrag
+        119,00 €
+      `);
+      expect(splitTable.totalAmount).toBe('119,00 €');
+      expect(splitTable.amountCents).toBe(11900);
+
+      const vatAfterLabel = extractInvoiceData(`
+        Gesamtbetrag
+        MwSt 19,00 €
+        Bruttobetrag: 119,00 €
+      `);
+      expect(vatAfterLabel.totalAmount).toBe('119,00 €');
+      expect(vatAfterLabel.amountCents).toBe(11900);
+
+      const onlyVatAfterLabel = extractInvoiceData(`
+        Gesamtbetrag
+        USt 19,00 €
+      `);
+      expect(onlyVatAfterLabel.totalAmount).toBeNull();
+    });
+
+    it('rejects invoiceNumber candidates without digits such as stop-words', () => {
+      const stopWord = extractInvoiceData('Rechnungsnummer vom 01.12.2026');
+      expect(stopWord.invoiceNumber).toBeNull();
+
+      const stopWordThenReal = extractInvoiceData('Rechnungsnummer vom 01.12.2026\nRechnungs-Nr.: INV-2026-99');
+      expect(stopWordThenReal.invoiceNumber).toBe('INV-2026-99');
+    });
   });
 });

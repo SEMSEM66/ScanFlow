@@ -3,6 +3,12 @@ import { loadHeadlessSkia } from './helpers/skia';
 import { makeFlatPage, pageMetrics, photograph, PhotoOptions } from './helpers/synthetic';
 import { ENHANCE_SKSL, WARP_SKSL } from '../src/imaging/shaders';
 import { ENHANCE_UNIFORMS, PageRenderer, SK, SkiaApi, computePageGeometry } from '../src/imaging/renderer';
+import {
+  BW_THRESHOLD_DEFAULT,
+  BW_THRESHOLD_MAX,
+  BW_THRESHOLD_MIN,
+  adaptiveBwThreshold,
+} from '../src/imaging/background';
 import { enhancePixelReference, shaderParams } from '../src/imaging/filters';
 import { A4_PT } from '../src/imaging/pageFormat';
 import type { FilterType, Quad, RgbaImage } from '../src/imaging/types';
@@ -217,5 +223,70 @@ describe('scan look (headless Skia, same SkSL as the app)', () => {
     expect(sizes['150/low']).toBeLessThan(sizes['150/medium']);
     expect(sizes['150/medium']).toBeLessThan(sizes['150/high']);
     expect(sizes['100/high']).toBeLessThan(sizes['150/high']);
+  });
+
+  it('adaptiveBwThreshold rescues faint thermal ink, clamps to [0.58, 0.80], and falls back to 0.72 on blank/uniform pages', () => {
+    const w = 64;
+    const h = 64;
+    const n = w * h;
+
+    // 1. Uniform blank page -> 0.72
+    const blank = new Float32Array(n).fill(0.98);
+    expect(adaptiveBwThreshold(blank, w, h)).toBe(BW_THRESHOLD_DEFAULT);
+
+    // 2. Low-variance noisy blank page -> 0.72
+    const noisyBlank = new Float32Array(n);
+    for (let i = 0; i < n; i++) noisyBlank[i] = 0.96 + ((i % 5) - 2) * 0.005;
+    expect(adaptiveBwThreshold(noisyBlank, w, h)).toBe(BW_THRESHOLD_DEFAULT);
+
+    // 3. Faint thermal receipt ink (~0.70 against 0.98 paper, ~15% ink)
+    const thermal = new Float32Array(n).fill(0.98);
+    for (let i = 0; i < Math.round(n * 0.15); i++) thermal[i] = 0.70;
+    const tThermal = adaptiveBwThreshold(thermal, w, h);
+    expect(tThermal).toBeGreaterThanOrEqual(0.68);
+    expect(tThermal).toBeLessThanOrEqual(0.74);
+
+    // 4. Clamping: very dark ink -> 0.58; very light ink -> 0.80
+    const veryDark = new Float32Array(n).fill(0.98);
+    for (let i = 0; i < Math.round(n * 0.2); i++) veryDark[i] = 0.20;
+    expect(adaptiveBwThreshold(veryDark, w, h)).toBe(BW_THRESHOLD_MIN);
+
+    const veryLight = new Float32Array(n).fill(0.98);
+    for (let i = 0; i < Math.round(n * 0.2); i++) veryLight[i] = 0.84;
+    expect(adaptiveBwThreshold(veryLight, w, h)).toBe(BW_THRESHOLD_MAX);
+  });
+
+  it('matches CPU reference on blackAndWhite using the adaptive bwThreshold', () => {
+    const w = 128;
+    const h = 128;
+    const data = new Uint8Array(w * h * 4);
+    for (let y = 0; y < h; y++) {
+      for (let x = 0; x < w; x++) {
+        // Thin 2px horizontal strokes (3.5% ink) so morphological closing (r=2) sees 250 paper everywhere
+        const isInk = x >= 16 && x < 112 && ((y >= 40 && y <= 41) || (y >= 63 && y <= 64) || (y >= 86 && y <= 87));
+        const v = isInk ? 170 : 250;
+        data.set([v, v, v, 255], (y * w + x) * 4);
+      }
+    }
+    const adj = { ...DEFAULT_ADJUSTMENTS, sharpness: 0 };
+    const { rgba, res } = renderToRgba({ width: w, height: h, data }, 'blackAndWhite', null as unknown as Quad, {
+      adjustments: adj,
+      pageFormat: 'auto',
+      maxLongSide: 128,
+    });
+    expect(res.bwThreshold).toBeDefined();
+    expect(res.bwThreshold!).toBeGreaterThanOrEqual(BW_THRESHOLD_MIN);
+    expect(res.bwThreshold!).toBeLessThanOrEqual(BW_THRESHOLD_MAX);
+
+    const sp = { ...shaderParams('blackAndWhite', adj), bwThreshold: res.bwThreshold! };
+    // Check paper pixel away from strokes
+    const refPaper = enhancePixelReference([250 / 255, 250 / 255, 250 / 255], [250 / 255, 250 / 255, 250 / 255], sp);
+    const pIdx = (20 * rgba.width + 64) * 4;
+    expect(Math.abs(rgba.data[pIdx] - refPaper[0] * 255)).toBeLessThanOrEqual(2);
+
+    // Check ink pixel at center of middle stroke
+    const refInk = enhancePixelReference([170 / 255, 170 / 255, 170 / 255], [250 / 255, 250 / 255, 250 / 255], sp);
+    const iIdx = (63 * rgba.width + 64) * 4;
+    expect(Math.abs(rgba.data[iIdx] - refInk[0] * 255)).toBeLessThanOrEqual(2);
   });
 });
